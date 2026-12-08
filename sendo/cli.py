@@ -1,0 +1,177 @@
+"""Commandes ``sendo``."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Optional
+
+from ikerle.modeles import Gravite
+from ikerle.moteur import Reglages, dossier_etat, journaliser
+from ikerle.rapport import ligne_courte
+
+from . import __version__, demo, rapport
+from .regles import CATALOGUE, FAMILLES, SENDO
+from .verification import Verification, verifier
+
+PREVUES = {
+    "init": (2, "réglages, seuils, dossier evals/, intégration continue, skill"),
+    "evals": (4, "rejoue les questions de référence d'un agent"),
+    "charge": (4, "test de charge en local ou en préproduction"),
+    "dette": (5, "évolution des notes dans le temps"),
+    "corrige": (5, "prépare une refactorisation, pour validation"),
+}
+
+
+def _sortie_utf8() -> None:
+    for flux in (sys.stdout, sys.stderr):
+        try:
+            flux.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
+        except (AttributeError, ValueError):
+            pass
+
+
+def enregistrer(v: Verification) -> None:
+    """Dernier rapport, historique des notes et journal dans .sendo/ (ignoré par git)."""
+    r = v.resultat
+    dossier = dossier_etat(r.racine, SENDO)
+    (dossier / "dernier-rapport.json").write_text(json.dumps(rapport.en_json(v), ensure_ascii=False, indent=2), encoding="utf-8")
+    ligne = {"date": r.date, "note": v.note_globale, **{k: n for k, n in v.notes.items()},
+             **{g.libelle: n for g, n in r.compte().items()}, "tokens": r.tokens}
+    with open(dossier / "historique.jsonl", "a", encoding="utf-8") as f:
+        f.write(json.dumps(ligne, ensure_ascii=False) + "\n")
+    outils = ", ".join(ex.outil for ex in v.journal.executions) or "aucun outil"
+    journaliser(r.racine, f"verifie {r.nb_fichiers} fichiers, {len(r.ouverts)} problèmes ouverts, {len(r.ignores)} ignorés, "
+                          f"notes {v.notes}, outils : {outils}, {r.tokens} token", SENDO)
+
+
+def cmd_verifie(args: argparse.Namespace) -> int:
+    racine = Path(args.dossier).resolve()
+    if not racine.is_dir():
+        print(f"sendo : dossier introuvable : {racine}", file=sys.stderr)
+        return 2
+    if args.ia:
+        print("sendo : la revue IA (--ia) arrive en phase 4 ; vérification sans IA, 0 token.", file=sys.stderr)
+    reglages = Reglages.charger(racine, SENDO)
+    v = verifier(racine, changed=args.changed, reglages=reglages)
+    texte = rapport.rendre(v, args.format)
+    if args.sortie:
+        Path(args.sortie).write_text(texte + ("" if texte.endswith("\n") else "\n"), encoding="utf-8")
+        print(f"Rapport écrit dans {args.sortie} · note {v.note_globale}/100")
+    else:
+        print(texte)
+    if not args.sans_ecriture:
+        enregistrer(v)
+    seuil_texte = args.echec_sur or reglages.echec_sur
+    seuil = Gravite.depuis_texte(seuil_texte) if seuil_texte else None
+    return 1 if v.echoue(seuil) else 0
+
+
+def cmd_rapport(args: argparse.Namespace) -> int:
+    racine = Path(args.dossier).resolve()
+    chemin = racine / SENDO.dossier / "dernier-rapport.json"
+    if args.format == "json" and chemin.is_file():
+        print(chemin.read_text(encoding="utf-8"))
+        return 0
+    print(rapport.rendre(verifier(racine), args.format))
+    return 0
+
+
+def cmd_regles(args: argparse.Namespace) -> int:
+    regles = [r for r in CATALOGUE if args.toutes or r.active]
+    if args.famille:
+        regles = [r for r in regles if r.famille == args.famille.upper()]
+    famille = None
+    for r in regles:
+        if r.famille != famille:
+            famille = r.famille
+            print(f"\n{famille}. {FAMILLES[famille]}")
+        etat = "active" if r.active else f"phase {r.phase}"
+        print(f"  {r.id}  {r.gravite.libelle:<8} {r.methode:<4} {etat:<8} {r.titre}")
+    actives = sum(1 for r in CATALOGUE if r.active)
+    print(f"\n{actives} vérifications actives sur {len(CATALOGUE)} au catalogue.")
+    print("Seuils par défaut (réglables dans .sendo.json, clé « seuils ») : couverture 60 %, any_max 10, annotations_min 80 %.")
+    return 0
+
+
+def cmd_demo(args: argparse.Namespace) -> int:
+    dossier = Path(args.dossier).resolve() if args.dossier else None
+    bilan = demo.lancer(dossier, garder=args.garder or dossier is not None)
+    print(f"Sendo demo · {len(bilan.fragiles)} vérifications, un petit projet fragile et un sain pour chacune\n")
+    for regle in SENDO.regles_actives():
+        trouve = any(c.regle == regle.id for c in bilan.fragiles[regle.id].resultat.ouverts)
+        alertes = len(bilan.sains[regle.id].resultat.ouverts)
+        sain = "rien à signaler" if not alertes else f"{alertes} fausse(s) alerte(s)"
+        print(f"  {regle.id}  {regle.titre[:46]:<46}  fragile : {'trouvé' if trouve else 'MANQUÉ':<7}  sain : {sain}")
+    print("\nProblèmes trouvés sur les projets fragiles :")
+    for rid, v in bilan.fragiles.items():
+        for c in v.resultat.ouverts:
+            print(f"  [{rid}] {ligne_courte(c)}")
+    trouvees = len(bilan.fragiles) - len(bilan.manquees)
+    print(f"\nPorte de la phase 1 : {trouvees}/{len(bilan.fragiles)} problèmes trouvés"
+          + (f" (manqués : {', '.join(bilan.manquees)})" if bilan.manquees else ""))
+    print(f"                      {len(bilan.fausses_alertes)} fausse alerte sur les projets sains"
+          + (f" ({'; '.join(bilan.fausses_alertes)})" if bilan.fausses_alertes else ""))
+    print(f"                      {bilan.duree:.1f} s, 0 token")
+    print("Porte franchie." if bilan.porte_franchie else "Porte NON franchie.")
+    if args.garder or dossier is not None:
+        print(f"Projets de démonstration conservés dans {bilan.dossier}")
+    return 0 if bilan.porte_franchie else 1
+
+
+def cmd_prevue(args: argparse.Namespace) -> int:
+    phase, description = PREVUES[args.commande]
+    print(f"sendo {args.commande} ({description}) arrive en phase {phase}.", file=sys.stderr)
+    return 2
+
+
+def analyseur() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="sendo", description="Sendo vérifie que le code est solide, modifiable à souhait et scalable. Outils gratuits d'abord : 0 token.")
+    p.add_argument("--version", action="version", version=f"sendo {__version__}")
+    sous = p.add_subparsers(dest="commande", required=True)
+
+    s = sous.add_parser("verifie", help="lance toutes les vérifications sauf la charge (0 token)")
+    s.add_argument("dossier", nargs="?", default=".")
+    s.add_argument("--changed", action="store_true", help="seulement les fichiers modifiés (git) : linter et types, sans les tests")
+    s.add_argument("--format", choices=["court", "markdown", "json"], default="court")
+    s.add_argument("--sortie", help="écrire le rapport dans ce fichier")
+    s.add_argument("--echec-sur", choices=["critique", "elevee", "moyenne", "faible"], help="code de sortie 1 à partir de cette gravité")
+    s.add_argument("--ia", choices=["ollama", "haiku"], help="revue IA des cas douteux (phase 4)")
+    s.add_argument("--budget", type=int, default=20000, help="plafond de tokens par passage (phase 4)")
+    s.add_argument("--sans-ecriture", action="store_true", help="ne rien écrire dans .sendo/")
+    s.set_defaults(fonction=cmd_verifie)
+
+    r = sous.add_parser("rapport", help="rapport court, Markdown ou JSON")
+    r.add_argument("dossier", nargs="?", default=".")
+    r.add_argument("--format", choices=["court", "markdown", "json"], default="court")
+    r.set_defaults(fonction=cmd_rapport)
+
+    g = sous.add_parser("regles", help="liste des vérifications et des seuils")
+    g.add_argument("--famille", help="une seule promesse : S, M ou C")
+    g.add_argument("--toutes", action="store_true", help="inclure les vérifications des phases suivantes")
+    g.set_defaults(fonction=cmd_regles)
+
+    d = sous.add_parser("demo", help="crée de petits projets fragiles et sains, et les vérifie")
+    d.add_argument("--dossier", help="créer les projets ici au lieu d'un dossier temporaire")
+    d.add_argument("--garder", action="store_true", help="conserver les projets de démonstration")
+    d.set_defaults(fonction=cmd_demo)
+
+    for nom, (phase, description) in PREVUES.items():
+        x = sous.add_parser(nom, help=f"{description} (phase {phase})")
+        x.set_defaults(fonction=cmd_prevue)
+    return p
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    _sortie_utf8()
+    parseur = analyseur()
+    args, inconnus = parseur.parse_known_args(argv)
+    if inconnus and args.fonction is not cmd_prevue:
+        parseur.error(f"arguments non reconnus : {' '.join(inconnus)}")
+    return args.fonction(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

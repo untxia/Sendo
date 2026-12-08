@@ -1,0 +1,4 @@
+{
+  "echec_sur": "critique",
+  "parties_critiques": ["sendo/*.py", "sendo/adaptateurs/*.py", "sendo/regles/*.py"]
+}

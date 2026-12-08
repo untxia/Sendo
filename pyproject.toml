@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sendo"
+version = "0.1.0"
+description = "Vérifie que le code est solide, modifiable à souhait et scalable : outils gratuits d'abord, 0 token."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "Propriétaire" }
+# Le moteur d'Ikerle n'est pas déclaré ici : il s'installe depuis le dossier voisin
+# (pip install -e ../ikerle), jamais depuis un index public où le nom pourrait être usurpé.
+dependencies = []
+
+[project.scripts]
+sendo = "sendo.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["sendo*"]
+
+[tool.ruff]
+line-length = 140
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
