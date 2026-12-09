@@ -7,17 +7,19 @@ Vérifie que le code de mes projets est solide, modifiable à souhait et scalabl
 - Phase 1 (socle) livrée : adaptateurs pytest, unittest, coverage.py, ruff, mypy, Vitest, Jest, node --test, ESLint, tsc, node --check ; vérifications S01 à S05 ; rapport court, Markdown et JSON ; `sendo demo`.
 - Phase 2 (Modifiable à souhait) livrée : M01 à M12 et S06 à S11, mesurés par Sendo lui-même (`code.py`, `imports.py`, `doublons.py`) : Python par `ast`, JavaScript et TypeScript après avoir vidé commentaires et chaînes (« à vérifier »). La complexité Python donne les mêmes chiffres que ruff C901 ; une mesure JavaScript, approchée, ne rend jamais un constat élevé à elle seule.
 - Phase 3 (Scalable) livrée : C01 à C08 et C10 (`regles/base.py`, `serveur.py`, `agents.py`, `cout_ia.py`). Les index manquants sont prouvés par le plan SQLite (`sql.py` : schéma recréé en mémoire, `EXPLAIN QUERY PLAN`, index hypothétique). Le coût par requête est estimé par `couts.py` avec les prix datés de `tarifs.json` (à mettre à jour à chaque changement de prix).
-- Phases suivantes : 4 agents et charge (S12, C09, revue IA), 5 dette et liens avec Buruzagi et Zaindari.
+- Phase 4 (agents et charge) livrée : S12 et C09 (`regles/rejeux.py`) lisent les passages enregistrés dans `.sendo/` ; `sendo evals` (`evals.py`, jugement sans IA dans `juges.py`), `sendo charge` (`charge.py` : k6 ou mesure de secours, localhost ou préproduction déclarée seulement), `sendo verifie --ia` (`revue.py`, triage partagé `ikerle/triage_ia.py`). Prompt du juge : `sendo/prompts/juge-libre.md`.
+- Phase suivante : 5 dette (`sendo dette`) et liens avec Buruzagi et Zaindari.
 - Ne pas commencer une phase avant que la précédente ait passé sa porte et que je l'aie validée.
 
 ## Règles de construction
 
 - Python 3.11 ou plus récent, bibliothèque standard uniquement (le test `test_bibliotheque_standard_seulement` le vérifie). Windows, WSL, Linux et GitHub Actions.
 - Ne jamais recopier le code d'Ikerle : importer `ikerle.moteur`, `ikerle.rapport`, `ikerle.modeles`. Si le moteur doit changer, le changer dans `../ikerle` (avec ses tests) et passer par `Profil`.
-- Outils gratuits d'abord, 0 token. L'IA viendra en option (Ollama puis Haiku), avec cache et budget, comme Ikerle.
+- Outils gratuits d'abord, 0 token. L'IA reste une option (`--ia` : Ollama puis Haiku), avec cache et budget, par le triage d'Ikerle.
 - Sendo n'installe rien : un outil absent donne une ligne « non mesurée » avec la commande à lancer.
 - Sendo ne modifie jamais un projet vérifié : pas de `__pycache__` (PYTHONDONTWRITEBYTECODE), caches de pytest, ruff et mypy désactivés ou dans un dossier temporaire, outils JavaScript pris dans `node_modules/.bin` et jamais via npx. Il écrit seulement dans `.sendo/`, qui contient son propre `.gitignore`. Le test `test_verifier_ne_modifie_pas_le_projet` le vérifie.
 - Un outil manquant ne doit jamais donner une bonne note par défaut : le signaler (« non mesurée » ou « partielle »).
+- Le test de charge ne vise que localhost ou une préproduction déclarée ; la production d'un client seulement avec son accord écrit (`charge.cible_autorisee`, testé).
 - Messages, rapports et commentaires en français.
 
 ## Ajouter une vérification

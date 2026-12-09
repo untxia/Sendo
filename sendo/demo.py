@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import tempfile
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
 from ikerle.moteur import Reglages
 
+from . import charge, evals
 from .mesures import Options
 from .regles import SENDO
 from .verification import Verification, verifier
@@ -22,6 +26,9 @@ class BilanDemo:
     fragiles: dict[str, Verification] = field(default_factory=dict)
     sains: dict[str, Verification] = field(default_factory=dict)
     duree: float = 0.0
+    passages: dict = field(default_factory=dict)  # « fragile » ou « sain » → passage réel des évals de S12
+    mesure_charge: Optional[charge.MesureCharge] = None
+    charge_refusee: str = ""  # message du refus sur une adresse de production
 
     @property
     def manquees(self) -> list[str]:
@@ -45,8 +52,21 @@ class BilanDemo:
         return "C10" not in actives or any(rid == "C10" and c.cout_max is not None for rid, c in self.couts)
 
     @property
+    def evals_jugees(self) -> bool:
+        """Porte de la phase 4 : les évals rejouées pour de vrai, jugées par règles (0 token), trouvent l'échec et seulement lui."""
+        fragile, sain = self.passages.get("fragile"), self.passages.get("sain")
+        return bool(fragile and sain and fragile.echecs and not sain.echecs and fragile.jetons_ia == sain.jetons_ia == 0)
+
+    @property
+    def charge_testee(self) -> bool:
+        m = self.mesure_charge
+        return bool(m and m.requetes and not m.erreurs and self.charge_refusee)
+
+    @property
     def porte_franchie(self) -> bool:
-        return not self.manquees and not self.fausses_alertes and self.cout_affiche
+        actives = {r.id for r in SENDO.regles_actives()}
+        phase4 = "S12" not in actives or (self.evals_jugees and self.charge_testee)
+        return not self.manquees and not self.fausses_alertes and self.cout_affiche and phase4
 
 
 def ecrire(dossier: Path, fichiers: dict[str, str]) -> None:
@@ -67,6 +87,43 @@ def construire(dossier: Path) -> None:
     )
 
 
+class _Rapide(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *args) -> None:
+        pass
+
+    def do_GET(self) -> None:
+        self.wfile.write(b"HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: 2\r\n\r\nok")
+
+
+def tester_charge(bilan: BilanDemo, dossier: Path) -> None:
+    """Un vrai test de charge, court, sur un petit serveur lancé en local ; puis le refus d'une adresse de production."""
+    serveur = ThreadingHTTPServer(("127.0.0.1", 0), _Rapide)
+    threading.Thread(target=serveur.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{serveur.server_address[1]}/"
+        bilan.mesure_charge = charge.lancer(url, {}, dossier, utilisateurs=5, duree=1.5)
+    finally:
+        serveur.shutdown()
+        serveur.server_close()
+    try:
+        charge.lancer("https://boutique-du-client.example/", {}, dossier, duree=1)
+    except PermissionError as e:
+        bilan.charge_refusee = str(e)
+
+
+def rejouer_evals(bilan: BilanDemo, dossier: Path) -> None:
+    """Questions de référence de S12 rejouées pour de vrai sur l'agent de démonstration, jugées sans IA."""
+    for genre in ("fragile", "sain"):
+        projet = dossier / genre / "S12"
+        if (projet / "evals").is_dir():
+            reglages = json.loads((projet / ".sendo.json").read_text(encoding="utf-8"))
+            passage = evals.rejouer(projet, "assistant", reglages)
+            evals.enregistrer(projet, passage)
+            bilan.passages[genre] = passage
+
+
 def lancer(dossier: Optional[Path] = None, garder: bool = False, options: Optional[Options] = None) -> BilanDemo:
     debut = time.perf_counter()
     temporaire = dossier is None
@@ -75,6 +132,9 @@ def lancer(dossier: Optional[Path] = None, garder: bool = False, options: Option
     bilan = BilanDemo(dossier=dossier)
     try:
         construire(dossier)
+        if any(r.id == "S12" for r in SENDO.regles_actives()):
+            rejouer_evals(bilan, dossier)
+            tester_charge(bilan, dossier)
         for regle in SENDO.regles_actives():
             for genre, cible in (("fragile", bilan.fragiles), ("sain", bilan.sains)):
                 o = Options(force_lanceur_python=options.force_lanceur_python, force_couverture=options.force_couverture) if options else None

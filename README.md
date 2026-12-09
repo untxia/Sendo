@@ -30,6 +30,9 @@ sendo verifie chemin/du/projet               # rapport court, 0 token
 sendo verifie --changed                      # au commit : linter et types des fichiers modifiés
 sendo verifie --format markdown --sortie rapport.md
 sendo verifie --echec-sur critique           # code de sortie 1 si un problème critique est ouvert
+sendo verifie --ia ollama --budget 20000     # revue IA des cas « à vérifier » (Ollama, Haiku en secours)
+sendo evals [agent]                          # rejoue les questions de référence d'un agent, jugées sans IA
+sendo charge --url http://localhost:3000     # test de charge, en local ou en préproduction
 sendo regles --toutes                        # les 34 vérifications et leur phase
 ```
 
@@ -69,6 +72,48 @@ Les vérifications « Scalable » (C01 à C08, C10) lisent le code sans le lance
 - **Agents (C05 à C07)** : tâche longue dans la requête HTTP, historique envoyé en entier, appels au modèle en série.
 - **Coût par requête (C10)** : pour chaque appel au modèle, Sendo estime les jetons fixes du prompt (4 caractères par jeton), le plafond de sortie et le prix d'après `sendo/tarifs.json` (dollars par million de jetons, datés). Ollama compte pour 0 $. Un prompt qui grossit avec la base (résultat sans LIMIT envoyé au modèle) est signalé. Les tarifs se remplacent dans `.sendo.json` : `"tarifs": {"mon-modele": [entree, sortie]}`.
 
+## Agents et charge (phase 4)
+
+`sendo verifie` ne fait jamais tourner le projet : il lit le dernier passage de `sendo evals` et de `sendo charge` dans `.sendo/` (S12, C09). Sans passage, il écrit une ligne « non mesurée » avec la commande à lancer.
+
+### Questions de référence : `sendo evals`
+
+Chaque agent a son fichier `evals/<agent>.jsonl` (suivi par git), une ligne par question. Modèle : `sendo evals --exemple`.
+
+```json
+{"id": "carrelage", "question": "Prix de la pose de carrelage ?", "entree": {"page": "…"}, "contient": ["re:\\d+ à \\d+ €", "m²"],
+ "interdit": ["re:https?://"], "schema": {"type": "object", "required": ["gardees"]}, "max_ms": 180000}
+```
+
+Jugé par règles, sans IA : `schema` (format JSON), `contient` et `contient_un` (sans casse ni accents ; `re:` pour une expression régulière), `interdit`, `outil` (nom et paramètres attendus), `refuse` (refus attendu), `max_jetons`, `max_ms`. Seul `libre` demande l'IA, avec `--ia` (cache et budget du triage d'Ikerle).
+
+L'agent s'interroge par une commande (la question en JSON sur l'entrée standard, la réponse sur la sortie) ou par une URL locale :
+
+```json
+"agents": { "extraction": { "commande": ["node", "evals/lancer.mjs"], "suivre": ["src/extraction.mjs", "prompts/*"], "delai": 600 } }
+```
+
+La réponse peut être du texte, du JSON, ou `{"reponse": …, "outils": [{"nom", "parametres"}], "jetons": n, "refus": true}`. `--reponses fichier.jsonl` juge des réponses enregistrées sans interroger l'agent. Sendo garde l'empreinte des fichiers listés dans `suivre` (par défaut : ceux qui appellent un modèle, `prompts/` et les questions) : si l'un change, S12 demande de rejouer.
+
+### Test de charge : `sendo charge`
+
+k6 s'il est installé, sinon une mesure de secours de Sendo (sans rien installer). La cible est toujours `localhost` ou une préproduction déclarée ; la production d'un client seulement avec son accord écrit, rangé dans le projet.
+
+```json
+"charge": {
+  "preproduction": ["preprod.client.fr"],
+  "production": { "hote": "client.fr", "accord_ecrit": "docs/accord-test-de-charge.pdf" },
+  "chemins": ["/", "/api/prix?limite=50"],
+  "entetes": { "Authorization": "Bearer ${MA_CLE}" }
+}
+```
+
+`${MA_CLE}` est lu dans l'environnement : aucune clé dans un fichier. Les refus 429 d'une limite de débit sont comptés à part ; `--debit 1.8` teste à un rythme donné (requêtes par seconde), sous la limite. Seuils : `charge_p95_ms` (500) et `charge_erreurs_pct` (1).
+
+### Revue IA économe : `--ia`
+
+`sendo verifie --ia ollama --budget 20000` relit seulement les cas « à vérifier », avec quelques lignes autour de chacun, jamais tout le dépôt. Ollama d'abord (0 €), Haiku seulement si Ollama est indisponible et que `ANTHROPIC_API_KEY` est définie. Les secrets sont masqués avec le filtre d'Ikerle avant l'envoi ; un extrait déjà jugé vient du cache (`.sendo/cache-ia.json`) : un deuxième passage identique coûte 0 token. Un cas écarté par l'IA reste visible dans le rapport (ligne `~`).
+
 ## Réglages : `.sendo.json`
 
 ```json
@@ -78,7 +123,7 @@ Les vérifications « Scalable » (C01 à C08, C10) lisent le code sans le lance
     "couverture": 60, "any_max": 10, "annotations_min": 80,
     "fonction_max_lignes": 50, "fichier_max_lignes": 400,
     "complexite_max": 10, "complexite_elevee": 20, "duplication_max": 5,
-    "fichier_lourd_ko": 500
+    "fichier_lourd_ko": 500, "charge_p95_ms": 500, "charge_erreurs_pct": 1
   },
   "parties_critiques": ["src/paiement/**", "src/auth/**"],
   "delai_outil": 300,

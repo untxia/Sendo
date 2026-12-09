@@ -93,5 +93,14 @@ SERVEUR = re.compile(r"\bcreateServer\s*\(|\bexpress\s*\(\s*\)|new\s+Hono\s*\(|\
 
 
 def est_serveur(f: Fichier) -> bool:
-    """Fichier qui répond à des requêtes HTTP : route d'un framework ou serveur créé à la main."""
-    return f.est_code and (est_route(f) or bool(SERVEUR.search(f.texte)))
+    """Fichier qui répond à des requêtes HTTP : route d'un framework ou serveur créé à la main.
+
+    Les chaînes et les commentaires sont retirés : un outil d'analyse qui cite « createServer( » n'est pas un serveur.
+    """
+    if not f.est_code:
+        return False
+    if f.est_python:
+        propre = code.sans_chaines_py(f.texte)
+        return est_route(Fichier(racine=f.racine, chemin=f.chemin, texte=propre)) or bool(SERVEUR.search(propre))
+    # En JavaScript, une route se reconnaît à son chemin entre guillemets (« app.get('/…' ») : lue sur le texte brut.
+    return est_route(f) or bool(SERVEUR.search(code.nettoyer_js(f.texte) if f.est_js else f.texte))

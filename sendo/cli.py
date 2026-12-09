@@ -12,7 +12,7 @@ from ikerle.modeles import Gravite
 from ikerle.moteur import Reglages, dossier_etat, journaliser
 from ikerle.rapport import ligne_courte
 
-from . import __version__, demo, rapport
+from . import __version__, charge, demo, evals, rapport
 from .couts import DATE_TARIFS
 from .mesures import SEUILS_PAR_DEFAUT
 from .regles import CATALOGUE, FAMILLES, SENDO
@@ -20,8 +20,6 @@ from .verification import Verification, verifier
 
 PREVUES = {
     "init": (2, "réglages, seuils, dossier evals/, intégration continue, skill"),
-    "evals": (4, "rejoue les questions de référence d'un agent"),
-    "charge": (4, "test de charge en local ou en préproduction"),
     "dette": (5, "évolution des notes dans le temps"),
     "corrige": (5, "prépare une refactorisation, pour validation"),
 }
@@ -54,10 +52,12 @@ def cmd_verifie(args: argparse.Namespace) -> int:
     if not racine.is_dir():
         print(f"sendo : dossier introuvable : {racine}", file=sys.stderr)
         return 2
-    if args.ia:
-        print("sendo : la revue IA (--ia) arrive en phase 4 ; vérification sans IA, 0 token.", file=sys.stderr)
     reglages = Reglages.charger(racine, SENDO)
     v = verifier(racine, changed=args.changed, reglages=reglages)
+    if args.ia:
+        from .revue import revoir
+
+        revoir(v, args.ia, args.budget)
     texte = rapport.rendre(v, args.format)
     if args.sortie:
         Path(args.sortie).write_text(texte + ("" if texte.endswith("\n") else "\n"), encoding="utf-8")
@@ -125,6 +125,12 @@ def cmd_demo(args: argparse.Namespace) -> int:
           + (f" ({'; '.join(bilan.fausses_alertes)})" if bilan.fausses_alertes else ""))
     if not bilan.cout_affiche:
         print("                      coût par requête NON chiffré sur l'exemple de C10")
+    for genre, passage in bilan.passages.items():
+        print(f"                      évals rejouées ({genre}) : {passage.resume()}")
+    if bilan.mesure_charge:
+        print(f"                      charge en local : {bilan.mesure_charge.en_mots()}")
+    if bilan.charge_refusee:
+        print("                      adresse de production refusée sans accord écrit")
     print(f"                      {bilan.duree:.1f} s, 0 token")
     print("Porte franchie." if bilan.porte_franchie else "Porte NON franchie.")
     if args.garder or dossier is not None:
@@ -132,10 +138,115 @@ def cmd_demo(args: argparse.Namespace) -> int:
     return 0 if bilan.porte_franchie else 1
 
 
+def _triage(racine: Path, ia: Optional[str], budget: int):
+    if not ia:
+        return None
+    from ikerle.triage_ia import TriageIA
+
+    return TriageIA(racine, SENDO, ia=ia, budget=budget)
+
+
+def cmd_evals(args: argparse.Namespace) -> int:
+    if args.exemple:
+        print("# Une ligne par question dans evals/<agent>.jsonl (10 à 20 au départ, une de plus à chaque bug trouvé) :")
+        print(json.dumps(evals.EXEMPLE, ensure_ascii=False))
+        print('# Clés : question, entree, schema, contient, contient_un, interdit, outil {"nom", "parametres"}, refuse, '
+              "max_jetons, max_ms, libre (jugé seulement avec --ia). « re:… » = expression régulière.")
+        print('# Dans .sendo.json : "agents": {"<agent>": {"commande": ["node", "evals/lancer.mjs"], "suivre": ["src/agent.mjs", "prompts/*"]}}')
+        return 0
+    racine = Path(args.dossier).resolve()
+    agents = [args.agent] if args.agent else evals.agents_du_projet(racine)
+    if not agents:
+        print(f"sendo : aucun fichier evals/<agent>.jsonl dans {racine} ; modèle : sendo evals --exemple", file=sys.stderr)
+        return 2
+    reglages = Reglages.charger(racine, SENDO).brut
+    triage = _triage(racine, args.ia, args.budget)
+    code = 0
+    for agent in agents:
+        if not (racine / "evals" / f"{agent}.jsonl").is_file():
+            print(f"sendo : evals/{agent}.jsonl introuvable", file=sys.stderr)
+            code = 2
+            continue
+        reponses = Path(args.reponses).resolve() if args.reponses else None
+        passage = evals.rejouer(racine, agent, reglages, reponses=reponses, triage=triage)
+        print(passage.resume() + (f" · réponses enregistrées : {args.reponses}" if reponses else ""))
+        for j in passage.jugements:
+            etat = "ok   " if j.reussi else "ÉCHEC"
+            details = "; ".join(j.echecs) if j.echecs else ""
+            reste = f" (non jugé : {'; '.join(j.non_juges)})" if j.non_juges else ""
+            print(f"  {etat} {j.question.id}" + (f" : {details}" if details else "") + reste)
+        for e in passage.erreurs:
+            print(f"! {e}")
+        if not args.sans_ecriture:
+            evals.enregistrer(racine, passage)
+            journaliser(racine, passage.resume(), SENDO)
+        code = max(code, 1 if passage.echecs else 0)
+    if triage is not None:
+        triage.enregistrer()
+        print("IA : " + triage.message)
+    return code
+
+
+def cmd_charge(args: argparse.Namespace) -> int:
+    racine = Path(args.dossier).resolve()
+    reglages = Reglages.charger(racine, SENDO).brut
+    seuils = dict(SEUILS_PAR_DEFAUT, **{k: v for k, v in (reglages.get("seuils") or {}).items() if isinstance(v, (int, float))})
+    if args.seuil_ms:
+        seuils["charge_p95_ms"] = args.seuil_ms
+    try:
+        mesure = charge.lancer(args.url, reglages, racine, chemins=args.chemin, utilisateurs=args.utilisateurs, duree=args.duree,
+                               seuils=seuils, forcer_secours=args.secours, en_tetes=args.entete, debit=args.debit)
+    except PermissionError as e:
+        print(f"sendo : test de charge refusé. {e}", file=sys.stderr)
+        return 2
+    except ValueError as e:
+        print(f"sendo : {e} (les en-têtes de .sendo.json écrivent « ${{NOM}} » au lieu de la clé)", file=sys.stderr)
+        return 2
+    print(f"Sendo charge · {mesure.url} ({mesure.cible}) · {mesure.en_mots()}")
+    for d in mesure.depassements:
+        print(f"ELEVEE C09 {d} → trouver le goulot (requêtes en boucle, index, cache), puis relancer sendo charge")
+    if mesure.avertissement:
+        print(f"! {mesure.avertissement}")
+    if mesure.note:
+        print(f"! {mesure.note}")
+    if not mesure.depassements:
+        print(f"Sous les seuils : p95 ≤ {mesure.seuil_p95_ms:.0f} ms, erreurs ≤ {mesure.seuil_erreurs_pct:g} %.")
+    if not args.sans_ecriture:
+        charge.enregistrer(racine, mesure)
+        journaliser(racine, f"charge {mesure.url} : {mesure.en_mots()}", SENDO)
+    return 1 if mesure.depassements else 0
+
+
 def cmd_prevue(args: argparse.Namespace) -> int:
     phase, description = PREVUES[args.commande]
     print(f"sendo {args.commande} ({description}) arrive en phase {phase}.", file=sys.stderr)
     return 2
+
+
+def _commandes_phase_4(sous: argparse._SubParsersAction) -> None:
+    """Commandes qui font tourner le projet : questions de référence des agents et test de charge."""
+    e = sous.add_parser("evals", help="rejoue les questions de référence d'un agent et les juge sans IA")
+    e.add_argument("agent", nargs="?", help="nom de l'agent (evals/<agent>.jsonl) ; tous par défaut")
+    e.add_argument("--dossier", default=".", help="dossier du projet")
+    e.add_argument("--reponses", help="juger des réponses enregistrées (JSONL : id, reponse…) au lieu d'interroger l'agent")
+    e.add_argument("--ia", choices=["ollama", "haiku"], help="juger aussi les critères « libre » avec l'IA")
+    e.add_argument("--budget", type=int, default=20000, help="plafond de tokens de l'IA (défaut 20000)")
+    e.add_argument("--exemple", action="store_true", help="afficher un modèle de question et de réglage")
+    e.add_argument("--sans-ecriture", action="store_true", help="ne rien écrire dans .sendo/")
+    e.set_defaults(fonction=cmd_evals)
+
+    c = sous.add_parser("charge", help="test de charge en local ou en préproduction (k6, sinon mesure de secours)")
+    c.add_argument("--url", required=True, help="http://localhost:3000 ou une préproduction déclarée dans .sendo.json")
+    c.add_argument("--dossier", default=".", help="dossier du projet (réglages et résultats)")
+    c.add_argument("--chemin", action="append", help="chemin à appeler (répétable) ; défaut : charge.chemins de .sendo.json, sinon /")
+    c.add_argument("--utilisateurs", type=int, default=20, help="utilisateurs simultanés (défaut 20)")
+    c.add_argument("--duree", type=float, default=30, help="durée en secondes (défaut 30)")
+    c.add_argument("--seuil-ms", type=float, help="seuil du p95 en millisecondes (défaut : charge_p95_ms, 500)")
+    c.add_argument("--debit", type=float, help="requêtes par seconde au total (par défaut : au plus vite)")
+    c.add_argument("--entete", action="append", help="en-tête « Nom: valeur » (répétable) ; « ${VAR} » lu dans l'environnement")
+    c.add_argument("--secours", action="store_true", help="mesure de secours de Sendo même si k6 est installé")
+    c.add_argument("--sans-ecriture", action="store_true", help="ne rien écrire dans .sendo/")
+    c.set_defaults(fonction=cmd_charge)
 
 
 def analyseur() -> argparse.ArgumentParser:
@@ -149,8 +260,8 @@ def analyseur() -> argparse.ArgumentParser:
     s.add_argument("--format", choices=["court", "markdown", "json"], default="court")
     s.add_argument("--sortie", help="écrire le rapport dans ce fichier")
     s.add_argument("--echec-sur", choices=["critique", "elevee", "moyenne", "faible"], help="code de sortie 1 à partir de cette gravité")
-    s.add_argument("--ia", choices=["ollama", "haiku"], help="revue IA des cas douteux (phase 4)")
-    s.add_argument("--budget", type=int, default=20000, help="plafond de tokens par passage (phase 4)")
+    s.add_argument("--ia", choices=["ollama", "haiku"], help="revue IA des cas « à vérifier » : Ollama d'abord, Haiku en secours")
+    s.add_argument("--budget", type=int, default=20000, help="plafond de tokens de la revue IA (défaut 20000)")
     s.add_argument("--sans-ecriture", action="store_true", help="ne rien écrire dans .sendo/")
     s.set_defaults(fonction=cmd_verifie)
 
@@ -168,6 +279,8 @@ def analyseur() -> argparse.ArgumentParser:
     d.add_argument("--dossier", help="créer les projets ici au lieu d'un dossier temporaire")
     d.add_argument("--garder", action="store_true", help="conserver les projets de démonstration")
     d.set_defaults(fonction=cmd_demo)
+
+    _commandes_phase_4(sous)
 
     for nom, (phase, description) in PREVUES.items():
         x = sous.add_parser(nom, help=f"{description} (phase {phase})")

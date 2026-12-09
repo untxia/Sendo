@@ -7,7 +7,9 @@ commentaires et chaînes de caractères (résultats « à vérifier » : approxi
 from __future__ import annotations
 
 import ast
+import io
 import re
+import tokenize
 from dataclasses import dataclass
 
 EXTENSIONS_JS = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts", ".svelte", ".vue")
@@ -112,6 +114,21 @@ def nettoyer_js(texte: str) -> str:
                 precedent = c
             i += 1
     return "".join(sortie)
+
+
+def sans_chaines_py(texte: str) -> str:
+    """Code Python sans chaînes ni commentaires (pour chercher un appel sans le confondre avec un exemple cité)."""
+    morceaux = []
+    try:
+        for jeton in tokenize.generate_tokens(io.StringIO(texte).readline):
+            if jeton.type in (tokenize.STRING, tokenize.COMMENT) or jeton.type == getattr(tokenize, "FSTRING_MIDDLE", -1):
+                morceaux.append('""' if jeton.type == tokenize.STRING else "")
+            else:
+                morceaux.append(jeton.string)
+            morceaux.append(" ")
+    except (tokenize.TokenError, IndentationError, SyntaxError):
+        return texte
+    return "".join(morceaux)
 
 
 def _fin_commentaire(texte: str, i: int) -> int:

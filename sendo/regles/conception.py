@@ -42,7 +42,8 @@ def _fonctions(projet: Projet) -> list[code.Fonction]:
 
 URL = re.compile(r"^https?://([^/\s:]+)[^\s]*$")
 HOTES_TOLERES = re.compile(r"(^|\.)(localhost|127\.0\.0\.1|0\.0\.0\.0|example\.(com|org|net)|exemple\.(fr|com)|w3\.org|schema\.org|"
-                           r"json-schema\.org|purl\.org|xmlns\.com|github\.com|githubusercontent\.com|python\.org|mozilla\.org)$")
+                           r"json-schema\.org|purl\.org|xmlns\.com|github\.com|githubusercontent\.com|python\.org|mozilla\.org|"
+                           r"[\w-]+\.(example|test|invalid))$")  # domaines réservés aux exemples (RFC 2606)
 MODELE = re.compile(r"^(claude-[\w.-]+|gpt-[\w.-]+|o[134](-mini|-pro)?(-[\w.-]+)?|gemini-[\w.-]+|mistral-[\w.-]+|(llama|qwen|phi|gemma|"
                     r"deepseek)[\w.-]*:[\w.-]+|text-embedding-[\w.-]+)$")
 REPLI_ENV = re.compile(r"(os\.environ\.get|os\.getenv|environ\.get|process\.env|import\.meta\.env|Deno\.env|getenv|config\.get|settings\.)")

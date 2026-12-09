@@ -54,15 +54,14 @@ class TestCatalogue(unittest.TestCase):
         self.assertEqual(sum(1 for r in CATALOGUE if r.id[0] == "M"), 12)
         self.assertEqual(sum(1 for r in CATALOGUE if r.id[0] == "C"), 10)
 
-    def test_phases_1_a_3_actives(self):
-        attendues = [f"S{i:02d}" for i in range(1, 12)] + [f"M{i:02d}" for i in range(1, 13)] + [f"C{i:02d}" for i in (1, 2, 3, 4, 5, 6, 7, 8, 10)]
-        self.assertEqual([r.id for r in SENDO.regles_actives()], attendues)
+    def test_phases_1_a_4_actives(self):
+        self.assertEqual([r.id for r in SENDO.regles_actives()], [r.id for r in CATALOGUE])
+        phases = {"S12": 4, "C09": 4}
         for r in SENDO.regles_actives():
             self.assertTrue(r.exemple_vulnerable and r.exemple_sain, r.id)
             self.assertEqual(r.portee, "projet")
-            self.assertEqual(r.phase, 1 if r.id in {"S01", "S02", "S03", "S04", "S05"} else (3 if r.id[0] == "C" else 2), r.id)
-        self.assertEqual([r.id for r in CATALOGUE if not r.active], ["S12", "C09"])
-        self.assertTrue(all(r.phase == 4 for r in CATALOGUE if not r.active))
+            attendue = phases.get(r.id) or (1 if r.id in {"S01", "S02", "S03", "S04", "S05"} else (3 if r.id[0] == "C" else 2))
+            self.assertEqual(r.phase, attendue, r.id)
 
     def test_profil(self):
         self.assertEqual((SENDO.fichier_reglages, SENDO.dossier, SENDO.objectif), (".sendo.json", ".sendo", 80))
@@ -90,6 +89,8 @@ class TestExemples(Base):
     def test_demo_franchit_la_porte(self):
         bilan = demo.lancer()
         self.assertTrue(bilan.porte_franchie, (bilan.manquees, bilan.fausses_alertes))
+        self.assertTrue(bilan.evals_jugees and bilan.charge_testee)
+        self.assertIn("ni localhost", bilan.charge_refusee)
         self.assertEqual(sorted(bilan.fragiles), sorted(r.id for r in SENDO.regles_actives()))
         self.assertFalse(bilan.dossier.exists())
 
@@ -268,10 +269,10 @@ class TestCommandes(Base):
     def test_regles_et_commande_prevue(self):
         code, sortie, _ = self.lancer("regles", "--toutes")
         self.assertEqual(code, 0)
-        self.assertIn("32 vérifications actives sur 34", sortie)
-        code, _, erreurs = self.lancer("charge", "--url", "http://localhost:3000")
+        self.assertIn("34 vérifications actives sur 34", sortie)
+        code, _, erreurs = self.lancer("dette")
         self.assertEqual(code, 2)
-        self.assertIn("phase 4", erreurs)
+        self.assertIn("phase 5", erreurs)
 
 
 class TestAnalyseDuCode(Base):

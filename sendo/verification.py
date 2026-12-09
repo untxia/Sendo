@@ -25,6 +25,8 @@ class Verification:
     journal: Journal = field(default_factory=Journal)
     mesures: Optional[Mesures] = None
     couts: list = field(default_factory=list)  # CoutAppel de chaque appel au modèle (C10)
+    ia: str = ""  # bilan de la revue IA (--ia), vide sans revue
+    revue: list = field(default_factory=list)  # cas confirmés ou écartés par la revue IA
 
     @property
     def notes(self) -> dict[str, Optional[int]]:
@@ -69,5 +71,6 @@ def verifier(
     mesures = options.mesures
     journal = mesures.journal if mesures else Journal()
     resultat.avertissements.extend(a.texte() for a in journal.absents)
+    resultat.avertissements.extend(options.avertissements)
     return Verification(resultat=resultat, journal=journal, mesures=mesures, couts=options.couts)
 

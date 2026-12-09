@@ -66,10 +66,12 @@ def court(v: Verification) -> str:
     outils = outils_lances(v)
     if outils:
         lignes.append("Outils : " + " · ".join(outils))
+    if v.ia:
+        lignes.append("IA : " + v.ia)
     lignes += lignes_couts(v)
     lignes += [rapport_ikerle.ligne_courte(c) for c in r.ouverts]
     lignes += rapport_ikerle.lignes_de_fin(r)
-    lignes += [f"~ {n}" for n in v.journal.notes]
+    lignes += [f"~ {n}" for n in v.journal.notes + v.revue]
     return "\n".join(lignes)
 
 
@@ -98,6 +100,8 @@ def markdown(v: Verification) -> str:
             variable = ("oui" + (f", plafond {c.plafond_entree}" if c.plafond_entree else "")) if c.variable else "non"
             lignes.append(f"| `{c.chemin}:{c.ligne}` | {c.modele or '?'} ({c.fournisseur}) | {c.entree_fixe} | {variable} | "
                           f"{c.sortie_max or 'sans plafond'} | {cout} |")
+    if v.ia:
+        lignes += ["", "## Revue IA", "", v.ia] + ([""] + [f"- {n}" for n in v.revue] if v.revue else [])
     if v.journal.notes:
         lignes += ["", "## Notes de mesure", ""] + [f"- {n}" for n in v.journal.notes]
     return "\n".join(lignes) + "\n"
@@ -115,6 +119,7 @@ def en_json(v: Verification) -> dict:
         for ex in v.journal.executions
     ]
     donnees["couts"] = [c.en_json() for c in v.couts]
+    donnees["revue_ia"] = {"bilan": v.ia, "cas": v.revue} if v.ia else None
     donnees["non_mesure"] = [
         {"verification": a.verification, "outil": a.outil, "raison": a.raison, "installation": a.installation}
         for a in v.journal.absents
