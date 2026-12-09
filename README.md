@@ -26,6 +26,7 @@ Sans installation, `python -m sendo` fonctionne aussi depuis le dossier `sendo` 
 ## Utilisation
 
 ```bash
+sendo init chemin/du/projet                  # démarrage : type, réglages, evals/, CI, consignes (montré d'abord)
 sendo verifie chemin/du/projet               # rapport court, 0 token
 sendo verifie --changed                      # au commit : linter et types des fichiers modifiés
 sendo verifie --format markdown --sortie rapport.md
@@ -115,6 +116,25 @@ k6 s'il est installé, sinon une mesure de secours de Sendo (sans rien installer
 ### Revue IA économe : `--ia`
 
 `sendo verifie --ia ollama --budget 20000` relit seulement les cas « à vérifier », avec quelques lignes autour de chacun, jamais tout le dépôt. Ollama d'abord (0 €), Haiku seulement si Ollama est indisponible et que `ANTHROPIC_API_KEY` est définie. Les secrets sont masqués avec le filtre d'Ikerle avant l'envoi ; un extrait déjà jugé vient du cache (`.sendo/cache-ia.json`) : un deuxième passage identique coûte 0 token. Un cas écarté par l'IA reste visible dans le rapport (ligne `~`).
+
+## Démarrer un projet : `sendo init`
+
+`sendo init` devine le type du projet et montre ce qu'il créerait ; il n'écrit rien sans `--appliquer` et n'écrase jamais un fichier.
+
+| Type | Deviné quand | Effet |
+| --- | --- | --- |
+| `agent` | le code appelle un modèle | questions de référence obligatoires : sans `evals/`, S12 devient un problème élevé |
+| `saas` | serveur ou base de données importée | seuils complets ; test de charge attendu (C09 « non mesurée » sinon) |
+| `vitrine` | pages HTML sans serveur ni base | pas de test de charge attendu |
+| `prototype` | rien de tout cela | `sendo verifie` n'échoue que sur un problème critique |
+
+Fichiers proposés :
+- `.sendo.json` avec le type ;
+- `evals/LISEZMOI.md` pour un agent ;
+- `.github/workflows/tests.yml`, qui lance les tests du projet à chaque push (script « test » du package.json, sinon node --test ; pytest ou unittest pour Python). Il n'est proposé que si aucune intégration continue n'existe ;
+- une section « Sendo » ajoutée à la fin de `CLAUDE.md`.
+
+Avec `--appliquer`, une première mesure suit. Le type se change avec `--type`. Si `.sendo.json` existe déjà, il n'est pas modifié : Sendo indique la ligne à ajouter. La skill Claude Code n'est pas installée : Sendo donne la commande.
 
 ## Dette et liens (phase 5)
 

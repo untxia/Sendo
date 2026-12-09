@@ -26,7 +26,13 @@ def detecter_s12(projet: Projet) -> Iterable[Constat]:
     agents = evals.agents_du_projet(racine)
     if not agents:
         appels = [f.chemin for f in sources(projet) if appel_modele(f)]
-        if appels:
+        type_projet = OPTIONS.get().type_projet
+        if appels and type_projet and type_projet.evals:
+            c = S12.constat(appels[0], 1, f"projet de type « agent » sans questions de référence : {pluriel(len(appels), 'fichier')} "
+                                          f"appelle{'nt' if len(appels) > 1 else ''} un modèle ({', '.join(appels[:3])})", confiance=Confiance.SURE)
+            c.correctif = "écrire 10 à 20 questions dans evals/<agent>.jsonl (modèle : sendo evals --exemple), puis sendo evals"
+            yield c
+        elif appels:
             OPTIONS.get().avertissements.append(
                 f"S12 non mesurée : {pluriel(len(appels), 'fichier')} appelle{'nt' if len(appels) > 1 else ''} un modèle "
                 f"({', '.join(appels[:3])}) sans questions de référence ; pour la mesurer : evals/<agent>.jsonl "
@@ -117,6 +123,9 @@ S12 = Regle(
 def detecter_c09(projet: Projet) -> Iterable[Constat]:
     mesure = charge.derniere_mesure(projet.racine)
     if mesure is None:
+        type_projet = OPTIONS.get().type_projet
+        if type_projet and not type_projet.charge:
+            return  # site vitrine ou prototype : pas de test de charge attendu
         if any(est_serveur(f) for f in sources(projet)):
             OPTIONS.get().avertissements.append(
                 "C09 non mesurée : aucun test de charge enregistré ; pour le lancer : sendo charge --url http://localhost:3000 "

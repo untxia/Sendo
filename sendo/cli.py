@@ -12,14 +12,13 @@ from ikerle.modeles import Gravite
 from ikerle.moteur import Reglages, dossier_etat, journaliser
 from ikerle.rapport import ligne_courte
 
-from . import __version__, charge, demo, dette, evals, rapport
+from . import __version__, charge, demarrage, demo, dette, evals, rapport
 from .couts import DATE_TARIFS
-from .mesures import SEUILS_PAR_DEFAUT
+from .mesures import SEUILS_PAR_DEFAUT, TYPES_PROJET
 from .regles import CATALOGUE, FAMILLES, SENDO
 from .verification import Verification, verifier
 
 PREVUES = {
-    "init": "réglages, seuils, dossier evals/, intégration continue, skill",
     "corrige": "prépare une refactorisation, pour validation",
 }
 
@@ -67,7 +66,8 @@ def cmd_verifie(args: argparse.Namespace) -> int:
         print(texte)
     if not args.sans_ecriture:
         enregistrer(v)
-    seuil_texte = args.echec_sur or reglages.echec_sur
+    type_projet = TYPES_PROJET.get(str(reglages.brut.get("type", "")).lower())
+    seuil_texte = args.echec_sur or reglages.echec_sur or (type_projet.echec_sur if type_projet else None)
     seuil = Gravite.depuis_texte(seuil_texte) if seuil_texte else None
     return 1 if v.echoue(seuil) else 0
 
@@ -249,6 +249,37 @@ def cmd_dette(args: argparse.Namespace) -> int:
     return 1 if args.echec_si_baisse and any(t.baisses for t in tendances) else 0
 
 
+def cmd_init(args: argparse.Namespace) -> int:
+    racine = Path(args.dossier).resolve()
+    if not racine.is_dir():
+        print(f"sendo : dossier introuvable : {racine}", file=sys.stderr)
+        return 2
+    plan, devine = demarrage.plan(racine, args.type)
+    choisi = args.type or devine.type
+    t = TYPES_PROJET[choisi]
+    origine = (f"choisi (deviné : {devine.type}, {devine.raison})" if args.type and args.type != devine.type
+               else f"deviné : {devine.raison} ; autre choix : --type {' | '.join(TYPES_PROJET)}" if not args.type else "choisi")
+    print(f"Sendo init · {racine.name} · type {choisi}, {origine}")
+    print(f"  {t.nom} : {t.regle} ; « sendo verifie » échoue à partir de la gravité « {Gravite.depuis_texte(t.echec_sur).libelle} »")
+    print("\n".join(plan.lignes()))
+    if not plan.a_faire:
+        print("Rien à créer : tout est déjà en place.")
+        return 0
+    if not args.appliquer:
+        commande = f"sendo init {args.dossier}" + (f" --type {args.type}" if args.type else "") + " --appliquer"
+        print(f"Rien n'est écrit. Pour créer les lignes « + » (aucun fichier existant n'est écrasé) : {commande}")
+        return 0
+    ecrits = plan.appliquer()
+    print(f"Écrit : {', '.join(ecrits)}")
+    journaliser(racine, f"init type {choisi} : {', '.join(ecrits)}", SENDO)
+    if args.sans_mesure:
+        return 0
+    v = verifier(racine, reglages=Reglages.charger(racine, SENDO))
+    enregistrer(v)
+    print("Première mesure : " + rapport.court(v).splitlines()[0])
+    return 0
+
+
 def cmd_prevue(args: argparse.Namespace) -> int:
     print(f"sendo {args.commande} ({PREVUES[args.commande]}) n'est pas encore construite : elle n'est dans aucune des cinq phases du plan.",
           file=sys.stderr)
@@ -279,6 +310,15 @@ def _commandes_phase_4(sous: argparse._SubParsersAction) -> None:
     c.add_argument("--secours", action="store_true", help="mesure de secours de Sendo même si k6 est installé")
     c.add_argument("--sans-ecriture", action="store_true", help="ne rien écrire dans .sendo/")
     c.set_defaults(fonction=cmd_charge)
+
+
+def _commande_init(sous: argparse._SubParsersAction) -> None:
+    i = sous.add_parser("init", help="démarrage d'un projet : type, réglages, evals/, intégration continue, consignes (pour validation)")
+    i.add_argument("dossier", nargs="?", default=".")
+    i.add_argument("--type", choices=list(TYPES_PROJET), help="type du projet ; deviné par défaut")
+    i.add_argument("--appliquer", action="store_true", help="créer les fichiers proposés (sans rien écraser)")
+    i.add_argument("--sans-mesure", action="store_true", help="ne pas lancer la première mesure après --appliquer")
+    i.set_defaults(fonction=cmd_init)
 
 
 def analyseur() -> argparse.ArgumentParser:
@@ -322,6 +362,7 @@ def analyseur() -> argparse.ArgumentParser:
     d.set_defaults(fonction=cmd_demo)
 
     _commandes_phase_4(sous)
+    _commande_init(sous)
 
     for nom, description in PREVUES.items():
         x = sous.add_parser(nom, help=f"{description} (pas encore construite)")

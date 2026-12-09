@@ -32,6 +32,24 @@ SEUILS_PAR_DEFAUT = {
     "charge_erreurs_pct": 1,  # C09 : % de requêtes en erreur sous charge
     "dette_baisse": 5,  # sendo dette : points perdus d'un mois à l'autre avant une alerte
 }
+@dataclass(frozen=True)
+class TypeProjet:
+    """Ce qui change d'un type de projet à l'autre (clé « type » de .sendo.json, posée par sendo init)."""
+
+    nom: str
+    regle: str
+    echec_sur: str  # gravité à partir de laquelle « sendo verifie » rend le code 1
+    charge: bool  # test de charge attendu avant une mise en ligne (C09 « non mesurée » sinon)
+    evals: bool  # questions de référence obligatoires si le projet appelle un modèle (S12)
+
+
+TYPES_PROJET = {
+    "vitrine": TypeProjet("site vitrine", "tests des formulaires et des pages clés, pas de test de charge poussé", "elevee", False, False),
+    "saas": TypeProjet("appli ou SaaS", "seuils complets, test de charge avant chaque mise en ligne", "elevee", True, False),
+    "agent": TypeProjet("agent IA", "questions de référence obligatoires, coût par requête suivi", "elevee", True, True),
+    "prototype": TypeProjet("prototype", "seuls les problèmes critiques bloquent", "critique", False, False),
+}
+
 EXTENSIONS_JS = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts", ".svelte", ".vue")
 EXTENSIONS_JS_PUR = (".js", ".mjs", ".cjs")
 MOTIF_TEST_JS = re.compile(r"\.(test|spec)\.[cm]?[jt]sx?$")
@@ -59,6 +77,11 @@ class Options:
         if isinstance(donnees, dict):
             seuils.update({k: v for k, v in donnees.items() if isinstance(v, (int, float))})
         return seuils
+
+    @property
+    def type_projet(self) -> Optional[TypeProjet]:
+        """Type déclaré dans .sendo.json ; sans type, Sendo garde son comportement par défaut (proche de « saas »)."""
+        return TYPES_PROJET.get(str(self.reglages.get("type", "")).lower())
 
     @property
     def delai(self) -> float:
