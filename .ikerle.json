@@ -1,0 +1,8 @@
+{
+  "exclure": ["sendo/regles/", "tests/"],
+  "echec_sur": "critique",
+  "ignorer": [
+    {"regle": "C06", "fichier": "sendo/sql.py", "raison": "base SQLite en mémoire recréée à partir du schéma du projet vérifié, pour lire le plan de requête ; noms entre guillemets par _q(), aucune donnée d'utilisateur", "expire": "2027-06-30"},
+    {"regle": "D03", "fichier": "sendo/cli.py", "raison": "json.loads lit le rapport écrit par Sendo lui-même dans .sendo/, pas une réponse de modèle", "expire": "2027-06-30"}
+  ]
+}
