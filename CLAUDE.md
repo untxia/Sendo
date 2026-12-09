@@ -8,7 +8,8 @@ Vérifie que le code de mes projets est solide, modifiable à souhait et scalabl
 - Phase 2 (Modifiable à souhait) livrée : M01 à M12 et S06 à S11, mesurés par Sendo lui-même (`code.py`, `imports.py`, `doublons.py`) : Python par `ast`, JavaScript et TypeScript après avoir vidé commentaires et chaînes (« à vérifier »). La complexité Python donne les mêmes chiffres que ruff C901 ; une mesure JavaScript, approchée, ne rend jamais un constat élevé à elle seule.
 - Phase 3 (Scalable) livrée : C01 à C08 et C10 (`regles/base.py`, `serveur.py`, `agents.py`, `cout_ia.py`). Les index manquants sont prouvés par le plan SQLite (`sql.py` : schéma recréé en mémoire, `EXPLAIN QUERY PLAN`, index hypothétique). Le coût par requête est estimé par `couts.py` avec les prix datés de `tarifs.json` (à mettre à jour à chaque changement de prix).
 - Phase 4 (agents et charge) livrée : S12 et C09 (`regles/rejeux.py`) lisent les passages enregistrés dans `.sendo/` ; `sendo evals` (`evals.py`, jugement sans IA dans `juges.py`), `sendo charge` (`charge.py` : k6 ou mesure de secours, localhost ou préproduction déclarée seulement), `sendo verifie --ia` (`revue.py`, triage partagé `ikerle/triage_ia.py`). Prompt du juge : `sendo/prompts/juge-libre.md`.
-- Phase suivante : 5 dette (`sendo dette`) et liens avec Buruzagi et Zaindari.
+- Phase 5 (liens et tendance) livrée : `sendo dette` (`dette.py` : dernière mesure de chaque mois, alertes de baisse, note de sécurité d'Ikerle à côté), tendance écrite dans `.sendo/dernier-rapport.json`, `sendo rapport --dernier` (relu sans rien relancer) pour Proba, Begirale, Hargin et Froga. Zaindari lit `.sendo/` et `.ikerle/dernier-rapport.json` pour afficher les notes.
+- Pas encore construites, hors des cinq phases : `sendo init` et `sendo corrige`.
 - Ne pas commencer une phase avant que la précédente ait passé sa porte et que je l'aie validée.
 
 ## Règles de construction

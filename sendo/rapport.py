@@ -9,8 +9,10 @@ import json
 from typing import Optional
 
 from ikerle import rapport as rapport_ikerle
+from ikerle.modeles import Gravite
 
 from .couts import DATE_TARIFS
+from .dette import ecart_en_mots
 from .verification import PHASES_PROMESSES, Verification
 
 NOMS = {"solide": "Solide", "modifiable": "Modifiable", "scalable": "Scalable"}
@@ -125,6 +127,35 @@ def en_json(v: Verification) -> dict:
         for a in v.journal.absents
     ]
     return donnees
+
+
+def court_depuis_json(donnees: dict) -> str:
+    """Rapport court relu dans .sendo/dernier-rapport.json, sans rien relancer : ce que lisent Proba, Begirale, Hargin et Froga."""
+    notes = donnees.get("notes") or {}
+    morceaux = [f"{NOMS.get(p, p)} {n}/100" if isinstance(n, int) else f"{NOMS.get(p, p)} non mesurée" for p, n in notes.items()]
+    compte = donnees.get("compte") or {}
+    total = sum(n for n in compte.values() if isinstance(n, int))
+    problemes = "aucun problème ouvert" if not total else f"{total} problème{'s' if total > 1 else ''} (" + ", ".join(
+        f"{n} {g}{'s' if n > 1 else ''}" for g, n in compte.items() if isinstance(n, int) and n) + ")"
+    date = str(donnees.get("date", "?"))[:16].replace("T", " ")
+    lignes = [f"Sendo · {' · '.join(morceaux)} · {problemes} · mesuré le {date} (rapport enregistré, rien relancé)"]
+    t = donnees.get("tendance") or {}
+    if t.get("depuis"):
+        ecarts = ", ".join(f"{NOMS.get(p, p).lower()} {ecart_en_mots(e)}" for p, e in (t.get("ecarts") or {}).items())
+        lignes.append(f"Tendance : {t.get('sens')} depuis {t['depuis']} ({ecarts})")
+    for f in donnees.get("failles") or []:
+        if f.get("ignoree") or f.get("confiance") == "faux positif":
+            continue
+        try:
+            etiquette = Gravite.depuis_texte(str(f.get("gravite", ""))).etiquette
+        except ValueError:
+            etiquette = str(f.get("gravite", "?")).upper()
+        suffixe = " [à vérifier]" if f.get("confiance") == "à vérifier" else ""
+        lignes.append(f"{etiquette} {f.get('regle')} {f.get('fichier')}:{f.get('ligne')} {f.get('message')} → {f.get('correctif')}{suffixe}")
+    lignes += [f"! {a}" for a in donnees.get("avertissements") or []]
+    lignes += [f"! {a}" for a in t.get("alertes") or []]
+    lignes += [f"~ non mesuré : {n.get('verification')} ({n.get('outil')}) {n.get('raison')}" for n in donnees.get("non_mesure") or []]
+    return "\n".join(lignes)
 
 
 def rendre(v: Verification, format_: str) -> str:

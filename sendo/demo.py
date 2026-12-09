@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import shutil
 import tempfile
@@ -14,7 +15,7 @@ from typing import Optional
 
 from ikerle.moteur import Reglages
 
-from . import charge, evals
+from . import charge, dette, evals
 from .mesures import Options
 from .regles import SENDO
 from .verification import Verification, verifier
@@ -29,6 +30,7 @@ class BilanDemo:
     passages: dict = field(default_factory=dict)  # « fragile » ou « sain » → passage réel des évals de S12
     mesure_charge: Optional[charge.MesureCharge] = None
     charge_refusee: str = ""  # message du refus sur une adresse de production
+    tendances: dict = field(default_factory=dict)  # « fragile » ou « sain » → Tendance de sendo dette
 
     @property
     def manquees(self) -> list[str]:
@@ -63,10 +65,16 @@ class BilanDemo:
         return bool(m and m.requetes and not m.erreurs and self.charge_refusee)
 
     @property
+    def dette_suivie(self) -> bool:
+        """Porte de la phase 5 : la baisse d'un mois à l'autre est signalée, la progression ne l'est pas."""
+        fragile, sain = self.tendances.get("fragile"), self.tendances.get("sain")
+        return bool(fragile and sain and fragile.baisses and fragile.sens == "se dégrade" and not sain.baisses)
+
+    @property
     def porte_franchie(self) -> bool:
         actives = {r.id for r in SENDO.regles_actives()}
         phase4 = "S12" not in actives or (self.evals_jugees and self.charge_testee)
-        return not self.manquees and not self.fausses_alertes and self.cout_affiche and phase4
+        return not self.manquees and not self.fausses_alertes and self.cout_affiche and phase4 and self.dette_suivie
 
 
 def ecrire(dossier: Path, fichiers: dict[str, str]) -> None:
@@ -124,6 +132,28 @@ def rejouer_evals(bilan: BilanDemo, dossier: Path) -> None:
             bilan.passages[genre] = passage
 
 
+HISTORIQUES = {
+    # Deux mois de mesures : le projet fragile perd 12 points de Modifiable et gagne un problème élevé ; le sain progresse.
+    "fragile": [("2026-10-28T09:00:00+00:00", 92, 95, 90, 0), ("2026-11-27T09:00:00+00:00", 90, 93, 90, 0),
+                ("2026-12-02T09:00:00+00:00", 90, 81, 90, 1)],
+    "sain": [("2026-11-27T09:00:00+00:00", 85, 88, 90, 0), ("2026-12-02T09:00:00+00:00", 90, 91, 92, 0)],
+}
+
+
+def suivre_dette(bilan: BilanDemo, dossier: Path) -> None:
+    """Historique de deux mois écrit à la main, puis lu par sendo dette comme celui d'un vrai projet."""
+    for genre, lignes in HISTORIQUES.items():
+        racine = dossier / "dette" / genre
+        etat = racine / SENDO.dossier
+        etat.mkdir(parents=True, exist_ok=True)
+        with open(etat / "historique.jsonl", "w", encoding="utf-8") as f:
+            for date, solide, modifiable, scalable, elevees in lignes:
+                f.write(json.dumps({"date": date, "note": min(solide, modifiable, scalable), "solide": solide, "modifiable": modifiable,
+                                    "scalable": scalable, "critique": 0, "élevée": elevees, "moyenne": 1, "faible": 0, "tokens": 0},
+                                   ensure_ascii=False) + "\n")
+        bilan.tendances[genre] = dette.tendance(racine, maintenant=dt.datetime(2026, 12, 3, tzinfo=dt.timezone.utc))
+
+
 def lancer(dossier: Optional[Path] = None, garder: bool = False, options: Optional[Options] = None) -> BilanDemo:
     debut = time.perf_counter()
     temporaire = dossier is None
@@ -135,6 +165,7 @@ def lancer(dossier: Optional[Path] = None, garder: bool = False, options: Option
         if any(r.id == "S12" for r in SENDO.regles_actives()):
             rejouer_evals(bilan, dossier)
             tester_charge(bilan, dossier)
+        suivre_dette(bilan, dossier)
         for regle in SENDO.regles_actives():
             for genre, cible in (("fragile", bilan.fragiles), ("sain", bilan.sains)):
                 o = Options(force_lanceur_python=options.force_lanceur_python, force_couverture=options.force_couverture) if options else None

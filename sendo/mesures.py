@@ -30,6 +30,7 @@ SEUILS_PAR_DEFAUT = {
     "fichier_lourd_ko": 500,  # C08 : fichier servi au navigateur
     "charge_p95_ms": 500,  # C09 : temps de réponse du 95e centile sous charge
     "charge_erreurs_pct": 1,  # C09 : % de requêtes en erreur sous charge
+    "dette_baisse": 5,  # sendo dette : points perdus d'un mois à l'autre avant une alerte
 }
 EXTENSIONS_JS = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts", ".svelte", ".vue")
 EXTENSIONS_JS_PUR = (".js", ".mjs", ".cjs")

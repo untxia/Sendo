@@ -33,6 +33,8 @@ sendo verifie --echec-sur critique           # code de sortie 1 si un problème 
 sendo verifie --ia ollama --budget 20000     # revue IA des cas « à vérifier » (Ollama, Haiku en secours)
 sendo evals [agent]                          # rejoue les questions de référence d'un agent, jugées sans IA
 sendo charge --url http://localhost:3000     # test de charge, en local ou en préproduction
+sendo dette [projets ou dossier parent]      # évolution des notes, alerte si un projet se dégrade
+sendo rapport --dernier                      # dernier rapport enregistré, sans rien relancer (pour les agents)
 sendo regles --toutes                        # les 34 vérifications et leur phase
 ```
 
@@ -114,6 +116,31 @@ k6 s'il est installé, sinon une mesure de secours de Sendo (sans rien installer
 
 `sendo verifie --ia ollama --budget 20000` relit seulement les cas « à vérifier », avec quelques lignes autour de chacun, jamais tout le dépôt. Ollama d'abord (0 €), Haiku seulement si Ollama est indisponible et que `ANTHROPIC_API_KEY` est définie. Les secrets sont masqués avec le filtre d'Ikerle avant l'envoi ; un extrait déjà jugé vient du cache (`.sendo/cache-ia.json`) : un deuxième passage identique coûte 0 token. Un cas écarté par l'IA reste visible dans le rapport (ligne `~`).
 
+## Dette et liens (phase 5)
+
+Chaque `sendo verifie` ajoute une ligne à `.sendo/historique.jsonl`. `sendo dette` garde la dernière mesure de chaque mois, compare la plus récente à celle du mois précédent (à défaut, à la mesure précédente) et alerte quand :
+
+- une note perd 5 points ou plus (seuil `dette_baisse`) ;
+- une promesse n'est plus mesurée (outil absent ou en échec) ;
+- des problèmes critiques ou élevés s'ajoutent.
+
+Il signale aussi les notes sous l'objectif de 80 et une dernière mesure de plus d'un mois. La note de sécurité d'Ikerle (`.ikerle/historique.jsonl`) s'affiche à côté, sans changer celle de Sendo.
+
+```text
+Sendo dette · boutique · 3 mesures du 28/10/2026 au 02/12/2026 · se dégrade
+  mois      note      Solide  Modifiable    Scalable  bloquants
+  2026-10    90          92          95          90          0
+  2026-11    90          90          93          90          0
+  2026-12    81          90          81          90          1
+  Depuis 2026-11 : solide =, modifiable −12, scalable =
+! Modifiable baisse de 12 points depuis 2026-11 (93 → 81)
+! 1 problème critique ou élevé de plus depuis 2026-11
+```
+
+`sendo dette ~/projets` fait le bilan de tous les projets qui ont un historique (deux niveaux de dossiers) ; `--echec-si-baisse` rend le code 1 pour un bilan mensuel automatique. La tendance est aussi écrite dans `.sendo/dernier-rapport.json` (clé `tendance`) : Zaindari y lit les notes et leur évolution.
+
+Proba, Begirale, Hargin et Froga (agents de Buruzagi) lisent `sendo rapport --dernier` avant le code : une ligne par problème, rien n'est relancé.
+
 ## Réglages : `.sendo.json`
 
 ```json
@@ -123,7 +150,7 @@ k6 s'il est installé, sinon une mesure de secours de Sendo (sans rien installer
     "couverture": 60, "any_max": 10, "annotations_min": 80,
     "fonction_max_lignes": 50, "fichier_max_lignes": 400,
     "complexite_max": 10, "complexite_elevee": 20, "duplication_max": 5,
-    "fichier_lourd_ko": 500, "charge_p95_ms": 500, "charge_erreurs_pct": 1
+    "fichier_lourd_ko": 500, "charge_p95_ms": 500, "charge_erreurs_pct": 1, "dette_baisse": 5
   },
   "parties_critiques": ["src/paiement/**", "src/auth/**"],
   "delai_outil": 300,

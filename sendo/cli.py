@@ -12,16 +12,15 @@ from ikerle.modeles import Gravite
 from ikerle.moteur import Reglages, dossier_etat, journaliser
 from ikerle.rapport import ligne_courte
 
-from . import __version__, charge, demo, evals, rapport
+from . import __version__, charge, demo, dette, evals, rapport
 from .couts import DATE_TARIFS
 from .mesures import SEUILS_PAR_DEFAUT
 from .regles import CATALOGUE, FAMILLES, SENDO
 from .verification import Verification, verifier
 
 PREVUES = {
-    "init": (2, "réglages, seuils, dossier evals/, intégration continue, skill"),
-    "dette": (5, "évolution des notes dans le temps"),
-    "corrige": (5, "prépare une refactorisation, pour validation"),
+    "init": "réglages, seuils, dossier evals/, intégration continue, skill",
+    "corrige": "prépare une refactorisation, pour validation",
 }
 
 
@@ -37,11 +36,13 @@ def enregistrer(v: Verification) -> None:
     """Dernier rapport, historique des notes et journal dans .sendo/ (ignoré par git)."""
     r = v.resultat
     dossier = dossier_etat(r.racine, SENDO)
-    (dossier / "dernier-rapport.json").write_text(json.dumps(rapport.en_json(v), ensure_ascii=False, indent=2), encoding="utf-8")
     ligne = {"date": r.date, "note": v.note_globale, **{k: n for k, n in v.notes.items()},
              **{g.libelle: n for g, n in r.compte().items()}, "tokens": r.tokens}
     with open(dossier / "historique.jsonl", "a", encoding="utf-8") as f:
         f.write(json.dumps(ligne, ensure_ascii=False) + "\n")
+    donnees = rapport.en_json(v)
+    donnees["tendance"] = dette.tendance(r.racine, Reglages.charger(r.racine, SENDO).brut).en_json()
+    (dossier / "dernier-rapport.json").write_text(json.dumps(donnees, ensure_ascii=False, indent=2), encoding="utf-8")
     outils = ", ".join(ex.outil for ex in v.journal.executions) or "aucun outil"
     journaliser(r.racine, f"verifie {r.nb_fichiers} fichiers, {len(r.ouverts)} problèmes ouverts, {len(r.ignores)} ignorés, "
                           f"notes {v.notes}, outils : {outils}, {r.tokens} token", SENDO)
@@ -74,6 +75,13 @@ def cmd_verifie(args: argparse.Namespace) -> int:
 def cmd_rapport(args: argparse.Namespace) -> int:
     racine = Path(args.dossier).resolve()
     chemin = racine / SENDO.dossier / "dernier-rapport.json"
+    if args.dernier:
+        if not chemin.is_file():
+            print(f"sendo : aucun rapport enregistré dans {racine} ; lancer d'abord sendo verifie (0 token)", file=sys.stderr)
+            return 2
+        donnees = json.loads(chemin.read_text(encoding="utf-8"))
+        print(json.dumps(donnees, ensure_ascii=False, indent=2) if args.format == "json" else rapport.court_depuis_json(donnees))
+        return 0
     if args.format == "json" and chemin.is_file():
         print(chemin.read_text(encoding="utf-8"))
         return 0
@@ -118,7 +126,7 @@ def cmd_demo(args: argparse.Namespace) -> int:
         for rid, c in bilan.couts:
             print(f"  {rid} · {c.en_mots()}")
     trouvees = len(bilan.fragiles) - len(bilan.manquees)
-    phase = max(r.phase for r in SENDO.regles_actives())
+    phase = max(r.phase for r in SENDO.regles_actives()) + (1 if bilan.tendances else 0)
     print(f"\nPorte de la phase {phase} : {trouvees}/{len(bilan.fragiles)} problèmes trouvés"
           + (f" (manqués : {', '.join(bilan.manquees)})" if bilan.manquees else ""))
     print(f"                      {len(bilan.fausses_alertes)} fausse alerte sur les projets sains"
@@ -131,6 +139,8 @@ def cmd_demo(args: argparse.Namespace) -> int:
         print(f"                      charge en local : {bilan.mesure_charge.en_mots()}")
     if bilan.charge_refusee:
         print("                      adresse de production refusée sans accord écrit")
+    for genre, tendance in bilan.tendances.items():
+        print(f"                      dette ({genre}) : {tendance.sens}" + (f" · {tendance.baisses[0]}" if tendance.baisses else ""))
     print(f"                      {bilan.duree:.1f} s, 0 token")
     print("Porte franchie." if bilan.porte_franchie else "Porte NON franchie.")
     if args.garder or dossier is not None:
@@ -217,9 +227,31 @@ def cmd_charge(args: argparse.Namespace) -> int:
     return 1 if mesure.depassements else 0
 
 
+def cmd_dette(args: argparse.Namespace) -> int:
+    dossiers = [Path(d).resolve() for d in (args.dossiers or ["."])]
+    racines: list[Path] = []
+    for d in dossiers:
+        if not d.is_dir():
+            print(f"sendo : dossier introuvable : {d}", file=sys.stderr)
+            return 2
+        trouves = dette.trouver_projets(d)
+        racines += trouves or [d]
+    tendances = [dette.tendance(r, Reglages.charger(r, SENDO).brut) for r in dict.fromkeys(racines)]
+    if args.format == "json":
+        print(json.dumps([t.en_json() for t in tendances], ensure_ascii=False, indent=2))
+    else:
+        blocs = [dette.en_texte(t, args.mois) for t in tendances]
+        if len(tendances) > 1:
+            blocs.append(dette.bilan_en_texte(tendances))
+        print("\n\n".join(blocs))
+    if not any(t.mesures for t in tendances):
+        return 2
+    return 1 if args.echec_si_baisse and any(t.baisses for t in tendances) else 0
+
+
 def cmd_prevue(args: argparse.Namespace) -> int:
-    phase, description = PREVUES[args.commande]
-    print(f"sendo {args.commande} ({description}) arrive en phase {phase}.", file=sys.stderr)
+    print(f"sendo {args.commande} ({PREVUES[args.commande]}) n'est pas encore construite : elle n'est dans aucune des cinq phases du plan.",
+          file=sys.stderr)
     return 2
 
 
@@ -268,7 +300,16 @@ def analyseur() -> argparse.ArgumentParser:
     r = sous.add_parser("rapport", help="rapport court, Markdown ou JSON")
     r.add_argument("dossier", nargs="?", default=".")
     r.add_argument("--format", choices=["court", "markdown", "json"], default="court")
+    r.add_argument("--dernier", action="store_true",
+                   help="relire le dernier rapport enregistré sans rien relancer (court ou JSON) : pour les agents de Buruzagi")
     r.set_defaults(fonction=cmd_rapport)
+
+    t = sous.add_parser("dette", help="évolution des notes dans le temps, alerte si un projet se dégrade (0 token)")
+    t.add_argument("dossiers", nargs="*", help="projets, ou un dossier qui les contient (deux niveaux) ; défaut : .")
+    t.add_argument("--format", choices=["court", "json"], default="court")
+    t.add_argument("--mois", type=int, default=6, help="mois affichés (défaut 6)")
+    t.add_argument("--echec-si-baisse", action="store_true", help="code de sortie 1 si une note baisse d'un mois à l'autre")
+    t.set_defaults(fonction=cmd_dette)
 
     g = sous.add_parser("regles", help="liste des vérifications et des seuils")
     g.add_argument("--famille", help="une seule promesse : S, M ou C")
@@ -282,8 +323,8 @@ def analyseur() -> argparse.ArgumentParser:
 
     _commandes_phase_4(sous)
 
-    for nom, (phase, description) in PREVUES.items():
-        x = sous.add_parser(nom, help=f"{description} (phase {phase})")
+    for nom, description in PREVUES.items():
+        x = sous.add_parser(nom, help=f"{description} (pas encore construite)")
         x.set_defaults(fonction=cmd_prevue)
     return p
 

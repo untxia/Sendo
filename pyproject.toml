@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sendo"
-version = "0.4.0"
+version = "0.5.0"
 description = "Vérifie que le code est solide, modifiable à souhait et scalable : outils gratuits d'abord, 0 token."
 readme = "README.md"
 requires-python = ">=3.11"

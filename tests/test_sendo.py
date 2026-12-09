@@ -54,7 +54,7 @@ class TestCatalogue(unittest.TestCase):
         self.assertEqual(sum(1 for r in CATALOGUE if r.id[0] == "M"), 12)
         self.assertEqual(sum(1 for r in CATALOGUE if r.id[0] == "C"), 10)
 
-    def test_phases_1_a_4_actives(self):
+    def test_phases_1_a_5_actives(self):
         self.assertEqual([r.id for r in SENDO.regles_actives()], [r.id for r in CATALOGUE])
         phases = {"S12": 4, "C09": 4}
         for r in SENDO.regles_actives():
@@ -270,9 +270,9 @@ class TestCommandes(Base):
         code, sortie, _ = self.lancer("regles", "--toutes")
         self.assertEqual(code, 0)
         self.assertIn("34 vérifications actives sur 34", sortie)
-        code, _, erreurs = self.lancer("dette")
+        code, _, erreurs = self.lancer("corrige")
         self.assertEqual(code, 2)
-        self.assertIn("phase 5", erreurs)
+        self.assertIn("pas encore construite", erreurs)
 
 
 class TestAnalyseDuCode(Base):
