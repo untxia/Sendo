@@ -36,9 +36,12 @@ sendo regles --toutes                        # les 34 vérifications et leur pha
 Exemple de rapport court :
 
 ```text
-Sendo · Solide 75/100 · Modifiable : phase 2 · Scalable : phase 3 · 1 problème (1 critique) · 2 fichiers · 0 token · 0.5 s
-Outils : pytest + coverage.py (1 test, 1 en échec, 0.5 s) · ruff (0.0 s) · couverture 100 % · coverage.py
-CRITIQUE S02 tests/test_calcul.py:7 1 test sur 1 en échec (pytest) : test_doubler (tests/test_calcul.py:7) AssertionError: 4 != 5 → réparer le code ou le test avant toute fusion
+Sendo · Solide 80/100 · Modifiable 87/100 · Scalable : phase 3 · 6 problèmes (2 élevées, 3 moyennes, 1 faible) · 35 fichiers · 0 token · 3.6 s
+Outils : node --test (30 tests, 0 en échec, 3.1 s) · node --check (0.2 s) · couverture 87 % · couverture intégrée à Node
+ELEVEE S10 package.json:1 aucune intégration continue : les tests ne tournent que si quelqu'un pense à les lancer → ajouter un workflow .github/workflows/tests.yml qui lance les tests
+MOYENNE M09 src/extraction.mjs:107 le modèle est appelé directement depuis 2 fichiers : src/extraction.mjs:107 ; src/proposition.mjs:52 → un seul point d'appel (ia/client), le modèle choisi dans la configuration [à vérifier]
+…
+! S05 partielle : aucun ESLint configuré, seule la syntaxe JavaScript est vérifiée ; pour la mesure complète : npm i -D eslint @eslint/js, puis un eslint.config.js
 ```
 
 ## Outils lancés
@@ -52,16 +55,22 @@ Sendo lance les outils déjà installés dans le projet et traduit leurs résult
 | Typage | tsc (si tsconfig.json) | mypy (si configuré), annotations des fonctions publiques |
 | Linter | ESLint, sinon node --check (syntaxe) | ruff, sinon linter de secours (syntaxe, imports inutilisés, == None) |
 
+Les vérifications « Modifiable » (longueur, complexité, doublons, code mort, imports circulaires, valeurs en dur, prompts, appels IA, couches, documentation, noms) sont mesurées par Sendo lui-même, sans outil à installer. La complexité Python donne les mêmes chiffres que ruff C901 ; en JavaScript la mesure est approchée et marquée « à vérifier ».
+
 ## Réglages : `.sendo.json`
 
 ```json
 {
   "echec_sur": "critique",
-  "seuils": { "couverture": 60, "any_max": 10, "annotations_min": 80 },
+  "seuils": {
+    "couverture": 60, "any_max": 10, "annotations_min": 80,
+    "fonction_max_lignes": 50, "fichier_max_lignes": 400,
+    "complexite_max": 10, "complexite_elevee": 20, "duplication_max": 5
+  },
   "parties_critiques": ["src/paiement/**", "src/auth/**"],
   "delai_outil": 300,
   "exclure": ["generated/"],
-  "ignorer": [{ "regle": "S04", "fichier": "src/ancien.py", "raison": "réécrit en phase 2", "expire": "2027-03-01" }]
+  "ignorer": [{ "regle": "S04", "fichier": "src/ancien.py", "raison": "réécriture prévue", "expire": "2027-03-01" }]
 }
 ```
 

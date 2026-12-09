@@ -1,4 +1,4 @@
-"""S. Solide : ça ne se casse pas. S01 à S05 sont actives en phase 1."""
+"""S. Solide : ça ne se casse pas. S01 à S05 (phase 1) : tests, couverture, typage, linter. S06 à S11 : robustesse.py."""
 
 from __future__ import annotations
 
@@ -8,26 +8,12 @@ from typing import Iterable
 from ikerle.modeles import Confiance, Constat, Gravite, Projet, Regle
 
 from ..adaptateurs.base import Probleme
+from . import _exemples as _ex
 from ..mesures import OPTIONS, compter_any, fonctions_publiques_python, lire_tsconfig, mesurer
 
-EXEMPLE_TEST_PY = '''import unittest
-
-from calcul import doubler
-
-
-class TestCalcul(unittest.TestCase):
-    def test_doubler(self) -> None:
-        self.assertEqual(doubler(2), 4)
-'''
-EXEMPLE_CODE_PY = '''def doubler(x: int) -> int:
-    """Renvoie le double de x."""
-    return x * 2
-'''
-
-
-def _exemples(remplacer: dict[str, str] | None = None) -> dict[str, str]:
-    """Petit projet sain (code annoté et testé) ; ``remplacer`` change ou ajoute des fichiers."""
-    return {"calcul.py": EXEMPLE_CODE_PY, "tests/test_calcul.py": EXEMPLE_TEST_PY, **(remplacer or {})}
+EXEMPLE_TEST_PY = _ex.TEST
+EXEMPLE_CODE_PY = _ex.CODE
+_exemples = _ex.projet
 
 
 def _fichiers(n: int) -> str:
@@ -79,7 +65,7 @@ S01 = Regle(
     motif="aucun fichier test_*.py, *_test.py, *.test.*, *.spec.* ni dossier tests/ rempli",
     conditions="le projet contient du code Python, JavaScript ou TypeScript",
     correctif="demander à Proba les premiers tests des parties critiques",
-    exemple_vulnerable={"calcul.py": EXEMPLE_CODE_PY, "tests/LISEZMOI.md": "Les tests viendront plus tard.\n"},
+    exemple_vulnerable=_exemples({"tests/LISEZMOI.md": "Les tests viendront plus tard.\n"}, retirer=("tests/test_calcul.py",)),
     exemple_sain=_exemples(),
     detecter=detecter_s01, portee="projet",
 )
@@ -280,11 +266,11 @@ S04 = Regle(
     motif="tsconfig sans strict, « any » nombreux, fonctions publiques Python sans annotations, erreurs tsc ou mypy",
     conditions="TypeScript ou Python ; tsc et mypy seulement s'ils sont configurés et installés dans le projet",
     correctif="activer strict, typer les fonctions publiques, corriger les erreurs de typage",
-    exemple_vulnerable={
+    exemple_vulnerable=_exemples({
         "calcul.py": CODE_NON_ANNOTE,
         "tests/test_calcul.py": TEST_NON_ANNOTE,
         "tsconfig.json": '{\n  // configuration TypeScript\n  "compilerOptions": {\n    "target": "ES2022",\n  },\n}\n',
-    },
+    }),
     exemple_sain=_exemples({"tsconfig.json": '{\n  "compilerOptions": {\n    "target": "ES2022",\n    "strict": true\n  }\n}\n'}),
     detecter=detecter_s04, portee="projet",
 )

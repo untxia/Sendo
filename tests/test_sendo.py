@@ -11,11 +11,12 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
-from sendo import cli, demo, rapport
+from sendo import cli, code, demo, doublons, imports, rapport
 from sendo.adaptateurs import js, python
 from sendo.adaptateurs.base import ResultatTests
 from sendo.mesures import Options, compter_any, est_source, est_test, fonctions_publiques_python, lire_tsconfig
 from sendo.regles import CATALOGUE, PAR_ID, SENDO
+from sendo.regles import _exemples as _ex
 from sendo.verification import verifier
 
 RACINE_SENDO = Path(__file__).resolve().parent.parent
@@ -53,11 +54,14 @@ class TestCatalogue(unittest.TestCase):
         self.assertEqual(sum(1 for r in CATALOGUE if r.id[0] == "M"), 12)
         self.assertEqual(sum(1 for r in CATALOGUE if r.id[0] == "C"), 10)
 
-    def test_phase_1_active_s01_a_s05(self):
-        self.assertEqual([r.id for r in SENDO.regles_actives()], ["S01", "S02", "S03", "S04", "S05"])
+    def test_phases_1_et_2_actives(self):
+        attendues = [f"S{i:02d}" for i in range(1, 12)] + [f"M{i:02d}" for i in range(1, 13)]
+        self.assertEqual([r.id for r in SENDO.regles_actives()], attendues)
         for r in SENDO.regles_actives():
             self.assertTrue(r.exemple_vulnerable and r.exemple_sain, r.id)
             self.assertEqual(r.portee, "projet")
+            self.assertEqual(r.phase, 1 if r.id in {"S01", "S02", "S03", "S04", "S05"} else 2, r.id)
+        self.assertTrue(all(not r.active and r.phase >= 3 for r in CATALOGUE if r.id[0] == "C"))
 
     def test_profil(self):
         self.assertEqual((SENDO.fichier_reglages, SENDO.dossier, SENDO.objectif), (".sendo.json", ".sendo", 80))
@@ -66,10 +70,10 @@ class TestCatalogue(unittest.TestCase):
 
 
 class TestExemples(Base):
-    """Chaque vérification trouve son projet fragile et se tait sur le projet sain, avec pytest et avec unittest."""
+    """Chaque vérification trouve son projet fragile et se tait sur le projet sain (la démo), puis S01 à S05 avec unittest."""
 
-    def verifier_exemples(self, options_fabrique):
-        for regle in SENDO.regles_actives():
+    def verifier_exemples(self, options_fabrique, regles):
+        for regle in regles:
             with self.subTest(regle=regle.id):
                 fragile = self.ecrire(regle.exemple_vulnerable, self.dossier / "fragile" / regle.id)
                 sain = self.ecrire(regle.exemple_sain, self.dossier / "sain" / regle.id)
@@ -78,15 +82,14 @@ class TestExemples(Base):
                 v = verifier(sain, options=options_fabrique())
                 self.assertEqual(self.ids(v), [], rapport.court(v))
 
-    def test_avec_le_lanceur_disponible(self):
-        self.verifier_exemples(Options)
-
     def test_avec_unittest_et_couverture_de_secours(self):
-        self.verifier_exemples(lambda: Options(force_lanceur_python="unittest", force_couverture="sendo"))
+        regles = [r for r in SENDO.regles_actives() if r.phase == 1]
+        self.verifier_exemples(lambda: Options(force_lanceur_python="unittest", force_couverture="sendo"), regles)
 
     def test_demo_franchit_la_porte(self):
         bilan = demo.lancer()
         self.assertTrue(bilan.porte_franchie, (bilan.manquees, bilan.fausses_alertes))
+        self.assertEqual(sorted(bilan.fragiles), sorted(r.id for r in SENDO.regles_actives()))
         self.assertFalse(bilan.dossier.exists())
 
 
@@ -179,6 +182,7 @@ class TestNodeTest(Base):
         projet = dict(self.PROJET)
         projet["tests/calcul.test.mjs"] = projet["tests/calcul.test.mjs"].replace("doubler(2), 5", "doubler(3), 6")
         projet["src/calcul.mjs"] = "export function doubler(x) {\n  return x * 2;\n}\n"
+        projet.update({k: v for k, v in _ex.projet().items() if k in {"README.md", "CLAUDE.md", ".github/workflows/tests.yml"}})
         self.ecrire(projet)
         v = verifier(self.dossier)
         self.assertEqual(self.ids(v), [], rapport.court(v))
@@ -210,10 +214,11 @@ class TestReglagesEtIgnores(Base):
 
 class TestProjetIntact(Base):
     def test_verifier_ne_modifie_pas_le_projet(self):
-        for regle in SENDO.regles_actives():
+        regles = [r for r in SENDO.regles_actives() if r.phase == 1 or r.id in {"S09", "M10"}]
+        for regle in regles:
             self.ecrire(regle.exemple_vulnerable, self.dossier / regle.id)
         avant = {p: p.read_bytes() for p in self.dossier.rglob("*") if p.is_file()}
-        for regle in SENDO.regles_actives():
+        for regle in regles:
             verifier(self.dossier / regle.id)
         apres = {p: p.read_bytes() for p in self.dossier.rglob("*") if p.is_file()}
         self.assertEqual(avant, apres)
@@ -224,7 +229,7 @@ class TestCommandes(Base):
         self.ecrire(PAR_ID["S02"].exemple_vulnerable)
         code, sortie, _ = self.lancer("verifie", str(self.dossier), "--echec-sur", "critique")
         self.assertEqual(code, 1)
-        self.assertTrue(sortie.startswith("Sendo · Solide 75/100 · Modifiable : phase 2 · Scalable : phase 3"), sortie)
+        self.assertTrue(sortie.startswith("Sendo · Solide 75/100 · Modifiable 100/100 · Scalable : phase 3"), sortie)
         self.assertIn("CRITIQUE S02", sortie)
         self.assertEqual((self.dossier / ".sendo" / ".gitignore").read_text(encoding="utf-8").splitlines()[-1], "*")
         historique = (self.dossier / ".sendo" / "historique.jsonl").read_text(encoding="utf-8").splitlines()
@@ -236,7 +241,7 @@ class TestCommandes(Base):
         self.assertEqual(code, 0)
         donnees = json.loads(sortie)
         self.assertEqual((donnees["outil"], donnees["score"], donnees["objectif"]), ("sendo", 100, 80))
-        self.assertEqual(donnees["notes"], {"solide": 100, "modifiable": None, "scalable": None})
+        self.assertEqual(donnees["notes"], {"solide": 100, "modifiable": 100, "scalable": None})
         self.assertEqual(donnees["couverture"], 100.0)
         self.assertFalse((self.dossier / ".sendo").exists())
 
@@ -262,10 +267,78 @@ class TestCommandes(Base):
     def test_regles_et_commande_prevue(self):
         code, sortie, _ = self.lancer("regles", "--toutes")
         self.assertEqual(code, 0)
-        self.assertIn("5 vérifications actives sur 34", sortie)
+        self.assertIn("23 vérifications actives sur 34", sortie)
         code, _, erreurs = self.lancer("charge", "--url", "http://localhost:3000")
         self.assertEqual(code, 2)
         self.assertIn("phase 4", erreurs)
+
+
+class TestAnalyseDuCode(Base):
+    """Mesures faites par Sendo lui-même (phase 2) et cas qui donnaient de fausses alertes."""
+
+    def test_nettoyer_js_garde_les_lignes(self):
+        texte = "const a = 'x // pas un commentaire'; // vrai\nconst r = /a{2}\\/b/g;\nconst t = `${a + '}'}`;\n"
+        propre = code.nettoyer_js(texte)
+        self.assertEqual(propre.count("\n"), texte.count("\n"))
+        self.assertNotIn("commentaire", propre)
+        self.assertNotIn("vrai", propre)
+        self.assertIn("a +", propre)
+
+    def test_complexite(self):
+        py = "def f(a, b):\n    if a and b:\n        return 1\n    for x in a:\n        pass\n    def g():\n        if b:\n            pass\n    return 0\n"
+        self.assertEqual({fn.nom: fn.complexite for fn in code.fonctions("a.py", py)}, {"f": 5, "g": 2})  # comme ruff C901
+        js_ = "function f(a) {\n  if (a) { const g = (x) => { if (x) {} if (x) {} }; }\n  return a && b;\n}\n"
+        self.assertEqual({fn.nom: fn.complexite for fn in code.fonctions("a.js", js_)}, {"f": 3, "g": 3})
+
+    def test_cycles_et_imports(self):
+        self.assertEqual(imports.cycles({"a": ["b"], "b": ["c"], "c": ["a"], "d": ["a"]}), [["a", "b", "c"]])
+        modules = {"pkg": "pkg/__init__.py", "pkg.a": "pkg/a.py", "pkg.b": "pkg/b.py"}
+        texte = "from typing import TYPE_CHECKING\nfrom . import b\nif TYPE_CHECKING:\n    from .b import X\n"
+        self.assertEqual(imports.imports_python("pkg/a.py", texte, modules), [("pkg/b.py", 2)])
+        fichiers = {"src/a.ts", "src/b.ts"}
+        self.assertEqual(imports.imports_js("src/a.ts", "import { x } from './b.js';\nimport type { Y } from './b';\n", fichiers), [("src/b.ts", 1)])
+
+    def test_duplication(self):
+        bloc = "".join(f"    valeur_{i} = calculer_quelque_chose(entree, {i}, parametre_long)\n" for i in range(7))
+        dupliquees, total, exemples = doublons.duplication({"a.py": "def f():\n" + bloc, "b.py": "def g():\n" + bloc})
+        self.assertEqual((dupliquees, len(exemples)), (7, 1))
+
+    def test_appel_modele_cite_dans_une_chaine_n_est_pas_un_appel(self):
+        """Un analyseur qui cite « messages.create » dans une expression régulière n'appelle pas de modèle (M09, S11)."""
+        analyseur = 'import json, re\nMOTIF = re.compile(r"anthropic|messages\\.create\\(")\n\n\ndef lire(texte: str) -> dict:\n    """Lit."""\n    return json.loads(texte)\n'
+        self.ecrire(_ex.projet({"a.py": analyseur, "b.py": analyseur.replace("lire", "relire"),
+                                "main.py": "from a import lire\nfrom b import relire\n\nprint(lire, relire)\n"}))
+        v = verifier(self.dossier)
+        self.assertFalse({"M09", "S11"} & set(self.ids(v)), rapport.court(v))
+
+    def test_appel_http_direct_a_ollama(self):
+        source = ("export async function demander(q) {\n  const r = await fetch(new URL('/api/chat', URL_OLLAMA), "
+                  "{ method: 'POST', signal: AbortSignal.timeout(30000), body: JSON.stringify({ model: 'qwen', q }) });\n"
+                  "  const reponse = await r.json();\n  return JSON.parse(reponse.message.content);\n}\n")
+        self.ecrire(_ex.projet({"src/ia.mjs": source, "src/main.mjs": "import { demander } from './ia.mjs';\nawait demander('x');\n"}))
+        v = verifier(self.dossier)
+        self.assertIn("S11", self.ids(v), rapport.court(v))
+        self.assertNotIn("S06", self.ids(v))
+
+    def test_s11_deja_signale_par_ikerle(self):
+        self.ecrire(PAR_ID["S11"].exemple_vulnerable)
+        (self.dossier / ".ikerle").mkdir()
+        v = verifier(self.dossier)
+        self.assertNotIn("S11", self.ids(v))
+        self.assertIn("déjà dans le rapport d'Ikerle", " ".join(v.journal.notes))
+
+    def test_complexite_javascript_jamais_elevee_seule(self):
+        decisions = "".join(f"  if (x === {i}) {{ return {i}; }}\n" for i in range(25))
+        self.ecrire(_ex.projet({"src/a.mjs": f"export function f(x) {{\n{decisions}  return 0;\n}}\n",
+                                "src/main.mjs": "import { f } from './a.mjs';\nconsole.log(f(1));\n"}))
+        m03 = [c for c in verifier(self.dossier).resultat.ouverts if c.regle == "M03"]
+        self.assertEqual([c.gravite.name for c in m03], ["MOYENNE"])
+        self.assertIn("mesure approchée", m03[0].message)
+
+    def test_seuils_modifiables_reglables(self):
+        self.ecrire(PAR_ID["M01"].exemple_vulnerable)
+        self.ecrire({".sendo.json": json.dumps({"parties_critiques": ["calcul.py"], "seuils": {"fonction_max_lignes": 80}})})
+        self.assertNotIn("M01", self.ids(verifier(self.dossier)))
 
 
 class TestDepot(unittest.TestCase):

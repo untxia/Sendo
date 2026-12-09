@@ -5,7 +5,7 @@ from __future__ import annotations
 from ikerle.modeles import Profil, Regle
 
 from .. import __version__
-from . import a_venir, solide
+from . import a_venir, conception, livraison, modifiable, robustesse, solide
 
 FAMILLES = {
     "S": "Solide : ça ne se casse pas",
@@ -15,7 +15,7 @@ FAMILLES = {
 PROMESSES = {"S": "solide", "M": "modifiable", "C": "scalable"}
 ORDRE = {"S": 0, "M": 1, "C": 2}
 
-CATALOGUE: list[Regle] = sorted(solide.ACTIVES + a_venir.REGLES, key=lambda r: (ORDRE[r.id[0]], r.id))
+CATALOGUE: list[Regle] = sorted(solide.ACTIVES + robustesse.ACTIVES + livraison.ACTIVES + modifiable.ACTIVES + conception.ACTIVES + a_venir.REGLES, key=lambda r: (ORDRE[r.id[0]], r.id))
 PAR_ID: dict[str, Regle] = {r.id: r for r in CATALOGUE}
 
 SENDO = Profil(

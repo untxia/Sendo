@@ -1,0 +1,35 @@
+name: tests
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: sendo
+      # Le moteur d'Ikerle est lu depuis le dossier voisin, jamais depuis un index public.
+      - uses: actions/checkout@v4
+        with:
+          repository: untxia/ikerle
+          path: ikerle
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Tests
+        working-directory: sendo
+        run: python -m unittest discover -s tests -t .
+      - name: Démo (porte de la phase)
+        working-directory: sendo
+        run: python -m sendo demo

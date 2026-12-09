@@ -13,6 +13,7 @@ from ikerle.moteur import Reglages, dossier_etat, journaliser
 from ikerle.rapport import ligne_courte
 
 from . import __version__, demo, rapport
+from .mesures import SEUILS_PAR_DEFAUT
 from .regles import CATALOGUE, FAMILLES, SENDO
 from .verification import Verification, verifier
 
@@ -92,7 +93,8 @@ def cmd_regles(args: argparse.Namespace) -> int:
         print(f"  {r.id}  {r.gravite.libelle:<8} {r.methode:<4} {etat:<8} {r.titre}")
     actives = sum(1 for r in CATALOGUE if r.active)
     print(f"\n{actives} vérifications actives sur {len(CATALOGUE)} au catalogue.")
-    print("Seuils par défaut (réglables dans .sendo.json, clé « seuils ») : couverture 60 %, any_max 10, annotations_min 80 %.")
+    seuils = ", ".join(f"{k} {v}" for k, v in SEUILS_PAR_DEFAUT.items())
+    print(f"Seuils par défaut (réglables dans .sendo.json, clé « seuils ») : {seuils}.")
     return 0
 
 
@@ -105,12 +107,14 @@ def cmd_demo(args: argparse.Namespace) -> int:
         alertes = len(bilan.sains[regle.id].resultat.ouverts)
         sain = "rien à signaler" if not alertes else f"{alertes} fausse(s) alerte(s)"
         print(f"  {regle.id}  {regle.titre[:46]:<46}  fragile : {'trouvé' if trouve else 'MANQUÉ':<7}  sain : {sain}")
-    print("\nProblèmes trouvés sur les projets fragiles :")
+    print("\nCe que chaque vérification trouve sur son projet fragile :")
     for rid, v in bilan.fragiles.items():
         for c in v.resultat.ouverts:
-            print(f"  [{rid}] {ligne_courte(c)}")
+            if c.regle == rid:
+                print(f"  {ligne_courte(c)}")
     trouvees = len(bilan.fragiles) - len(bilan.manquees)
-    print(f"\nPorte de la phase 1 : {trouvees}/{len(bilan.fragiles)} problèmes trouvés"
+    phase = max(r.phase for r in SENDO.regles_actives())
+    print(f"\nPorte de la phase {phase} : {trouvees}/{len(bilan.fragiles)} problèmes trouvés"
           + (f" (manqués : {', '.join(bilan.manquees)})" if bilan.manquees else ""))
     print(f"                      {len(bilan.fausses_alertes)} fausse alerte sur les projets sains"
           + (f" ({'; '.join(bilan.fausses_alertes)})" if bilan.fausses_alertes else ""))

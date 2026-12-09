@@ -22,6 +22,11 @@ SEUILS_PAR_DEFAUT = {
     "couverture": 60,  # % de lignes couvertes sur les parties critiques (S03)
     "any_max": 10,  # nombre de « any » toléré en TypeScript (S04)
     "annotations_min": 80,  # % de fonctions publiques Python annotées (S04)
+    "fonction_max_lignes": 50,  # M01
+    "fichier_max_lignes": 400,  # M02
+    "complexite_max": 10,  # M03 : au-dessus, gravité moyenne
+    "complexite_elevee": 20,  # M03 : au-dessus, gravité élevée
+    "duplication_max": 5,  # M04 : % de lignes dupliquées
 }
 EXTENSIONS_JS = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts", ".svelte", ".vue")
 EXTENSIONS_JS_PUR = (".js", ".mjs", ".cjs")
@@ -146,37 +151,56 @@ def mesurer(projet: Projet, options: Optional[Options] = None) -> Mesures:
     m.js = bool(m.package) or any(c.endswith(EXTENSIONS_JS) for c in code)
     m.tsconfig = (racine / "tsconfig.json").is_file()
     seulement: Optional[set[str]] = getattr(projet, "seulement", None) if options.changed else None
-    delai = options.delai
 
     # Tests et couverture (S02, S03) : pas au commit (--changed), seulement au push et avant une mise en ligne.
     if options.changed:
         m.journal.notes.append("--changed : linter et types sur les fichiers modifiés ; tests et couverture non relancés")
     else:
-        tests_py = [t for t in m.tests if t.endswith(".py")]
-        tests_js = [t for t in m.tests if t.endswith(EXTENSIONS_JS)]
-        if tests_py:
-            m.suites.append(python.lancer_tests(racine, m.journal, delai, options.force_lanceur_python, options.force_couverture))
-        if m.js and (tests_js or js.script_test(m.package)):
-            lanceur = js.lanceur_js(racine, m.package, _utilise_node_test(projet, tests_js))
-            if lanceur is None:
-                if tests_js:
-                    m.journal.absent("S02", "tests JavaScript", "aucun lanceur de tests reconnu (Vitest, Jest ou node --test)",
-                                     "npm i -D vitest")
-            elif lanceur == "node --test" and js.node_disponible() is None:
-                m.journal.absent("S02", "Node.js", "Node.js est introuvable sur ce poste", "installer Node.js 22 ou plus")
-            else:
-                suite = js.lancer_tests(racine, m.package, lanceur, m.journal, delai)
-                if "pas installé" in suite.erreur:
-                    m.journal.absent("S02", lanceur, suite.erreur)
-                else:
-                    m.suites.append(suite)
-        m.tests_lances = bool(m.suites)
-        _couverture(projet, m, options)
-
-    # Linter (S05)
+        _mesurer_tests(projet, m, options)
     py_cibles = [c for c in chemins if c.endswith(".py") and (seulement is None or c in seulement)]
+    js_cibles = [c for c in chemins if c.endswith(EXTENSIONS_JS) and (seulement is None or c in seulement)]
+    _mesurer_lint(projet, m, options, py_cibles, js_cibles, seulement is not None)
+    _mesurer_types(m, options, py_cibles, seulement is not None)
+    if seulement is not None:
+        for groupe in (m.lint, m.types):
+            for outil in groupe:
+                groupe[outil] = [p for p in groupe[outil] if p.chemin in seulement]
+    return m
+
+
+def _mesurer_tests(projet: Projet, m: Mesures, options: Options) -> None:
+    """Tests et couverture (S02, S03) : pytest ou unittest, Vitest, Jest ou node --test."""
+    tests_py = [t for t in m.tests if t.endswith(".py")]
+    tests_js = [t for t in m.tests if t.endswith(EXTENSIONS_JS)]
+    if tests_py:
+        m.suites.append(python.lancer_tests(m.racine, m.journal, options.delai, options.force_lanceur_python, options.force_couverture))
+    if m.js and (tests_js or js.script_test(m.package)):
+        _suite_js(projet, m, options, tests_js)
+    m.tests_lances = bool(m.suites)
+    _couverture(projet, m, options)
+
+
+def _suite_js(projet: Projet, m: Mesures, options: Options, tests_js: list[str]) -> None:
+    lanceur = js.lanceur_js(m.racine, m.package, _utilise_node_test(projet, tests_js))
+    if lanceur is None:
+        if tests_js:
+            m.journal.absent("S02", "tests JavaScript", "aucun lanceur de tests reconnu (Vitest, Jest ou node --test)", "npm i -D vitest")
+        return
+    if lanceur == "node --test" and js.node_disponible() is None:
+        m.journal.absent("S02", "Node.js", "Node.js est introuvable sur ce poste", "installer Node.js 22 ou plus")
+        return
+    suite = js.lancer_tests(m.racine, m.package, lanceur, m.journal, options.delai)
+    if "pas installé" in suite.erreur:
+        m.journal.absent("S02", lanceur, suite.erreur)
+    else:
+        m.suites.append(suite)
+
+
+def _mesurer_lint(projet: Projet, m: Mesures, options: Options, py_cibles: list[str], js_cibles: list[str], partiel: bool) -> None:
+    """Linter (S05) : ruff ou le linter de secours, ESLint ou node --check."""
+    racine, delai = m.racine, options.delai
     if py_cibles:
-        resultat = python.lancer_ruff(racine, m.journal, delai, py_cibles if seulement is not None else None)
+        resultat = python.lancer_ruff(racine, m.journal, delai, py_cibles if partiel else None)
         if resultat is None:
             m.journal.notes.append("ruff absent : linter de secours de Sendo (pip install ruff pour une analyse complète)")
             resultat = []
@@ -187,10 +211,9 @@ def mesurer(projet: Projet, options: Optional[Options] = None) -> Mesures:
             m.lint["linter de secours"] = resultat
         else:
             m.lint["ruff"] = resultat
-    js_cibles = [c for c in chemins if c.endswith(EXTENSIONS_JS) and (seulement is None or c in seulement)]
     if js_cibles:
         if js.eslint_configure(racine, m.package):
-            resultat = js.lancer_eslint(racine, m.journal, delai, js_cibles if seulement is not None else None)
+            resultat = js.lancer_eslint(racine, m.journal, delai, js_cibles if partiel else None)
             if resultat is None:
                 m.journal.absent("S05", "ESLint", "ESLint est configuré mais pas installé", "npm install")
             else:
@@ -203,7 +226,10 @@ def mesurer(projet: Projet, options: Optional[Options] = None) -> Mesures:
             m.journal.absent("S05", "ESLint", "aucun ESLint configuré, seule la syntaxe JavaScript est vérifiée",
                              "npm i -D eslint @eslint/js, puis un eslint.config.js", partielle=True)
 
-    # Typage (S04) : outils seulement si le projet les configure
+
+def _mesurer_types(m: Mesures, options: Options, py_cibles: list[str], partiel: bool) -> None:
+    """Typage (S04) : tsc et mypy seulement si le projet les configure."""
+    racine, delai = m.racine, options.delai
     if m.tsconfig:
         resultat = js.lancer_tsc(racine, m.journal, delai)
         if resultat is None:
@@ -214,16 +240,11 @@ def mesurer(projet: Projet, options: Optional[Options] = None) -> Mesures:
         m.journal.absent("S04", "typage JavaScript", "JavaScript sans TypeScript ni checkJs, les types ne sont pas vérifiés",
                          "un jsconfig.json avec « checkJs »: true, ou // @ts-check en tête des fichiers")
     if m.python and python.mypy_configure(racine):
-        resultat = python.lancer_mypy(racine, m.journal, delai, py_cibles if seulement is not None else None)
+        resultat = python.lancer_mypy(racine, m.journal, delai, py_cibles if partiel else None)
         if resultat is None:
             m.journal.absent("S04", "mypy", "mypy est configuré mais pas installé", "pip install mypy")
         else:
             m.types["mypy"] = resultat
-    if seulement is not None:
-        for groupe in (m.lint, m.types):
-            for outil in groupe:
-                groupe[outil] = [p for p in groupe[outil] if p.chemin in seulement]
-    return m
 
 
 def _couverture(projet: Projet, m: Mesures, options: Options) -> None:

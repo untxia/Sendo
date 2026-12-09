@@ -5,7 +5,8 @@ Vérifie que le code de mes projets est solide, modifiable à souhait et scalabl
 ## État
 
 - Phase 1 (socle) livrée : adaptateurs pytest, unittest, coverage.py, ruff, mypy, Vitest, Jest, node --test, ESLint, tsc, node --check ; vérifications S01 à S05 ; rapport court, Markdown et JSON ; `sendo demo`.
-- Phases suivantes : 2 Modifiable (M01 à M12, plus S06 à S11 que le cahier ne place pas), 3 Scalable (C01 à C08, C10), 4 agents et charge (S12, C09, revue IA), 5 dette et liens avec Buruzagi et Zaindari.
+- Phase 2 (Modifiable à souhait) livrée : M01 à M12 et S06 à S11, mesurés par Sendo lui-même (`code.py`, `imports.py`, `doublons.py`) : Python par `ast`, JavaScript et TypeScript après avoir vidé commentaires et chaînes (« à vérifier »). La complexité Python donne les mêmes chiffres que ruff C901 ; une mesure JavaScript, approchée, ne rend jamais un constat élevé à elle seule.
+- Phases suivantes : 3 Scalable (C01 à C08, C10), 4 agents et charge (S12, C09, revue IA), 5 dette et liens avec Buruzagi et Zaindari.
 - Ne pas commencer une phase avant que la précédente ait passé sa porte et que je l'aie validée.
 
 ## Règles de construction
@@ -20,14 +21,18 @@ Vérifie que le code de mes projets est solide, modifiable à souhait et scalabl
 
 ## Ajouter une vérification
 
-Chaque vérification est un `Regle` d'Ikerle dans `sendo/regles/<promesse>.py`, avec `portee="projet"`, un exemple fragile et un exemple sain (petits projets complets). Les outils se lancent une seule fois par vérification, dans `sendo/mesures.py` ; les règles lisent `mesurer(projet)`. Les tests vérifient que l'exemple fragile déclenche la règle et que l'exemple sain ne déclenche rien, avec pytest et avec unittest.
+Chaque vérification est un `Regle` d'Ikerle dans `sendo/regles/` (`solide.py`, `robustesse.py`, `livraison.py`, `modifiable.py`, `conception.py`), avec `portee="projet"`, un exemple fragile et un exemple sain. Les exemples partent du projet sain commun de `regles/_exemples.py` (code testé, README, CLAUDE.md, CI, `.sendo.json`) : un exemple sain ne doit déclencher aucune vérification, sinon la démo échoue.
+
+Les outils se lancent une seule fois par vérification, dans `sendo/mesures.py` ; les règles lisent `mesurer(projet)`. Une règle produit un seul constat qui regroupe tous ses cas (`_commun.resumer`) : la note ne s'effondre pas sur un gros projet.
+
+Avant de livrer une vérification : la lancer sur langile, Ikerle et Sendo, et lire chaque constat. Aucune fausse alerte élevée n'est acceptée ; un fichier qui ne fait que citer un motif (expression régulière, exemple) ne doit pas déclencher la règle qui cherche ce motif.
 
 ## Commandes utiles
 
 ```bash
 pip install -e ../ikerle && pip install -e .   # ou lancer depuis ce dossier : le dossier ikerle voisin est trouvé seul
 python -m unittest discover -s tests -t .      # tests (Python 3.11+)
-python -m sendo demo                           # porte de la phase 1
+python -m sendo demo                           # porte de la phase en cours
 python -m sendo verifie ../langile             # rapport court, 0 token
 python -m sendo regles --toutes                # catalogue des 34 vérifications
 ```

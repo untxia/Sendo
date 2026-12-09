@@ -1,4 +1,4 @@
-"""``sendo demo`` : un petit projet fragile et un projet sain par vérification, puis la porte de la phase 1."""
+"""``sendo demo`` : un petit projet fragile et un projet sain par vérification, puis la porte de la phase en cours."""
 
 from __future__ import annotations
 
@@ -67,7 +67,7 @@ def lancer(dossier: Optional[Path] = None, garder: bool = False, options: Option
         for regle in SENDO.regles_actives():
             for genre, cible in (("fragile", bilan.fragiles), ("sain", bilan.sains)):
                 o = Options(force_lanceur_python=options.force_lanceur_python, force_couverture=options.force_couverture) if options else None
-                cible[regle.id] = verifier(dossier / genre / regle.id, reglages=Reglages(fichier=SENDO.fichier_reglages), options=o)
+                cible[regle.id] = verifier(dossier / genre / regle.id, reglages=Reglages.charger(dossier / genre / regle.id, SENDO), options=o)
         bilan.duree = time.perf_counter() - debut
         return bilan
     finally:
