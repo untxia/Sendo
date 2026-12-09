@@ -13,6 +13,7 @@ from ikerle.moteur import Reglages, dossier_etat, journaliser
 from ikerle.rapport import ligne_courte
 
 from . import __version__, demo, rapport
+from .couts import DATE_TARIFS
 from .mesures import SEUILS_PAR_DEFAUT
 from .regles import CATALOGUE, FAMILLES, SENDO
 from .verification import Verification, verifier
@@ -112,12 +113,18 @@ def cmd_demo(args: argparse.Namespace) -> int:
         for c in v.resultat.ouverts:
             if c.regle == rid:
                 print(f"  {ligne_courte(c)}")
+    if bilan.couts:
+        print(f"\nCoût par requête estimé sur les projets sains (tarifs du {DATE_TARIFS}) :")
+        for rid, c in bilan.couts:
+            print(f"  {rid} · {c.en_mots()}")
     trouvees = len(bilan.fragiles) - len(bilan.manquees)
     phase = max(r.phase for r in SENDO.regles_actives())
     print(f"\nPorte de la phase {phase} : {trouvees}/{len(bilan.fragiles)} problèmes trouvés"
           + (f" (manqués : {', '.join(bilan.manquees)})" if bilan.manquees else ""))
     print(f"                      {len(bilan.fausses_alertes)} fausse alerte sur les projets sains"
           + (f" ({'; '.join(bilan.fausses_alertes)})" if bilan.fausses_alertes else ""))
+    if not bilan.cout_affiche:
+        print("                      coût par requête NON chiffré sur l'exemple de C10")
     print(f"                      {bilan.duree:.1f} s, 0 token")
     print("Porte franchie." if bilan.porte_franchie else "Porte NON franchie.")
     if args.garder or dossier is not None:

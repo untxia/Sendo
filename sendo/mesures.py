@@ -27,6 +27,7 @@ SEUILS_PAR_DEFAUT = {
     "complexite_max": 10,  # M03 : au-dessus, gravité moyenne
     "complexite_elevee": 20,  # M03 : au-dessus, gravité élevée
     "duplication_max": 5,  # M04 : % de lignes dupliquées
+    "fichier_lourd_ko": 500,  # C08 : fichier servi au navigateur
 }
 EXTENSIONS_JS = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts", ".svelte", ".vue")
 EXTENSIONS_JS_PUR = (".js", ".mjs", ".cjs")
@@ -45,6 +46,7 @@ class Options:
     force_lanceur_python: Optional[str] = None  # « pytest » ou « unittest » (tests de Sendo)
     force_couverture: Optional[str] = None  # « sendo » pour imposer la couverture de secours
     mesures: Optional["Mesures"] = None  # rempli par ``mesurer`` pour le rapport
+    couts: list = field(default_factory=list)  # coût par requête de chaque appel au modèle (C10)
 
     @property
     def seuils(self) -> dict:

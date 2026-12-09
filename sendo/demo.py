@@ -34,8 +34,19 @@ class BilanDemo:
         return [f"{rid} : {c.regle} {c.chemin}:{c.ligne}" for rid, v in self.sains.items() for c in v.resultat.ouverts]
 
     @property
+    def couts(self) -> list[tuple[str, object]]:
+        """Coût par requête estimé sur les projets sains (rule, CoutAppel)."""
+        return [(rid, c) for rid, v in self.sains.items() for c in v.couts]
+
+    @property
+    def cout_affiche(self) -> bool:
+        """La porte de la phase 3 demande un coût par requête chiffré (tarif connu) sur l'exemple de C10."""
+        actives = {r.id for r in SENDO.regles_actives()}
+        return "C10" not in actives or any(rid == "C10" and c.cout_max is not None for rid, c in self.couts)
+
+    @property
     def porte_franchie(self) -> bool:
-        return not self.manquees and not self.fausses_alertes
+        return not self.manquees and not self.fausses_alertes and self.cout_affiche
 
 
 def ecrire(dossier: Path, fichiers: dict[str, str]) -> None:

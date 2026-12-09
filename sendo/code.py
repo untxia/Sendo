@@ -258,3 +258,81 @@ def fonctions(chemin: str, texte: str) -> list[Fonction]:
     if chemin.endswith(EXTENSIONS_JS):
         return fonctions_js(chemin, texte)
     return []
+
+
+# ---------------------------------------------------------------------------
+# JavaScript : corps des boucles
+# ---------------------------------------------------------------------------
+
+BOUCLE_JS = re.compile(r"\b(for|while)\s*\(|\.(forEach|map|flatMap|filter|reduce|some|every|find)\s*\(")
+
+
+def _entre_parentheses(propre: str, ouvrante: int) -> str:
+    """Contenu de la parenthèse ouverte à ``ouvrante``, parenthèse fermante comprise."""
+    profondeur = 0
+    for j in range(ouvrante, min(len(propre), ouvrante + 20000)):
+        profondeur += {"(": 1, ")": -1}.get(propre[j], 0)
+        if profondeur == 0:
+            return propre[ouvrante + 1:j + 1]
+    return propre[ouvrante + 1:]
+
+
+def _fin_bloc(propre: str, debut: int) -> int:
+    """Fin du bloc ou de l'instruction qui commence à ``debut``."""
+    i = debut
+    while i < len(propre) and propre[i].isspace():
+        i += 1
+    if i < len(propre) and propre[i] == "{":
+        profondeur = 0
+        for j in range(i, len(propre)):
+            profondeur += {"{": 1, "}": -1}.get(propre[j], 0)
+            if profondeur == 0:
+                return j
+        return len(propre)
+    fin = re.compile(r";|\n").search(propre, i)
+    return fin.end() if fin else len(propre)
+
+
+def boucles_js(propre: str) -> list[tuple[int, int, str]]:
+    """(début, fin, en-tête) du corps de chaque boucle du texte nettoyé : for, while, map, forEach…"""
+    corps = []
+    for m in BOUCLE_JS.finditer(propre):
+        parentheses = _entre_parentheses(propre, m.end() - 1)
+        apres = m.end() + len(parentheses)
+        if m.group(1):
+            corps.append((apres, _fin_bloc(propre, apres), m.group(0) + parentheses))
+        else:
+            corps.append((m.end(), apres, m.group(0)))
+    return corps
+
+
+def chaines_js(texte: str) -> list[tuple[int, str]]:
+    """(ligne, texte) de chaque chaîne JavaScript ; les morceaux ``${...}`` deviennent « ? »."""
+    propre = nettoyer_js(texte)
+    resultat = []
+    i, n = 0, len(propre)
+    while i < n:
+        c = propre[i]
+        if c in "'\"":
+            j = propre.find(c, i + 1)
+            if j < 0:
+                break
+            resultat.append((texte.count("\n", 0, i) + 1, texte[i + 1:j]))
+            i = j + 1
+        elif c == "`":
+            morceaux, j = [], i + 1
+            while j < n and propre[j] != "`":
+                if propre.startswith("${", j):
+                    profondeur, j = 1, j + 2
+                    while j < n and profondeur:
+                        profondeur += {"{": 1, "}": -1}.get(propre[j], 0)
+                        j += 1
+                    morceaux.append("?")
+                else:
+                    morceaux.append(texte[j])
+                    j += 1
+            resultat.append((texte.count("\n", 0, i) + 1, "".join(morceaux)))
+            i = j + 1
+        else:
+            i += 1
+    return resultat

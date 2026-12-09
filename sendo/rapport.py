@@ -10,6 +10,7 @@ from typing import Optional
 
 from ikerle import rapport as rapport_ikerle
 
+from .couts import DATE_TARIFS
 from .verification import PHASES_PROMESSES, Verification
 
 NOMS = {"solide": "Solide", "modifiable": "Modifiable", "scalable": "Scalable"}
@@ -47,6 +48,17 @@ def outils_lances(v: Verification) -> list[str]:
     return morceaux
 
 
+def lignes_couts(v: Verification, nb: int = 8) -> list[str]:
+    """Coût par requête de chaque appel au modèle, le plus cher d'abord."""
+    if not v.couts:
+        return []
+    tries = sorted(v.couts, key=lambda c: (-(c.cout_max or 0), c.chemin, c.ligne))
+    lignes = [f"Coût par requête (estimation, tarifs du {DATE_TARIFS}) :"] + [f"  {c.en_mots()}" for c in tries[:nb]]
+    if len(tries) > nb:
+        lignes.append(f"  et {len(tries) - nb} appel{'s' if len(tries) - nb > 1 else ''} de plus (rapport JSON)")
+    return lignes
+
+
 def court(v: Verification) -> str:
     r = v.resultat
     notes = " · ".join(_note(p, n) for p, n in v.notes.items())
@@ -54,6 +66,7 @@ def court(v: Verification) -> str:
     outils = outils_lances(v)
     if outils:
         lignes.append("Outils : " + " · ".join(outils))
+    lignes += lignes_couts(v)
     lignes += [rapport_ikerle.ligne_courte(c) for c in r.ouverts]
     lignes += rapport_ikerle.lignes_de_fin(r)
     lignes += [f"~ {n}" for n in v.journal.notes]
@@ -75,6 +88,16 @@ def markdown(v: Verification) -> str:
             details = ligne.split(") · ", 1)[1] if ") · " in ligne else ""
             lignes[i:i + 1] = entete + (["", details] if details else [])
             break
+    if v.couts:
+        lignes += ["", "## Coût par requête", "", f"Estimation sans appel au modèle : 4 caractères par jeton pour le texte fixe, "
+                   f"sortie maximale demandée, tarifs Anthropic du {DATE_TARIFS} (autres tarifs : clé « tarifs » de .sendo.json).", "",
+                   "| Appel | Modèle | Jetons fixes en entrée | Contenu variable | Sortie maximale | Coût maximal hors contenu variable |",
+                   "| --- | --- | --- | --- | --- | --- |"]
+        for c in sorted(v.couts, key=lambda c: (c.chemin, c.ligne)):
+            cout = "0 $ (local)" if c.local else ("tarif inconnu" if c.cout_max is None else f"{c.cout_max:.4f} $")
+            variable = ("oui" + (f", plafond {c.plafond_entree}" if c.plafond_entree else "")) if c.variable else "non"
+            lignes.append(f"| `{c.chemin}:{c.ligne}` | {c.modele or '?'} ({c.fournisseur}) | {c.entree_fixe} | {variable} | "
+                          f"{c.sortie_max or 'sans plafond'} | {cout} |")
     if v.journal.notes:
         lignes += ["", "## Notes de mesure", ""] + [f"- {n}" for n in v.journal.notes]
     return "\n".join(lignes) + "\n"
@@ -91,6 +114,7 @@ def en_json(v: Verification) -> dict:
         {"outil": ex.outil, "duree_s": round(ex.duree, 3), "code": ex.code, "delai_depasse": ex.delai_depasse}
         for ex in v.journal.executions
     ]
+    donnees["couts"] = [c.en_json() for c in v.couts]
     donnees["non_mesure"] = [
         {"verification": a.verification, "outil": a.outil, "raison": a.raison, "installation": a.installation}
         for a in v.journal.absents

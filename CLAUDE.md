@@ -6,7 +6,8 @@ Vérifie que le code de mes projets est solide, modifiable à souhait et scalabl
 
 - Phase 1 (socle) livrée : adaptateurs pytest, unittest, coverage.py, ruff, mypy, Vitest, Jest, node --test, ESLint, tsc, node --check ; vérifications S01 à S05 ; rapport court, Markdown et JSON ; `sendo demo`.
 - Phase 2 (Modifiable à souhait) livrée : M01 à M12 et S06 à S11, mesurés par Sendo lui-même (`code.py`, `imports.py`, `doublons.py`) : Python par `ast`, JavaScript et TypeScript après avoir vidé commentaires et chaînes (« à vérifier »). La complexité Python donne les mêmes chiffres que ruff C901 ; une mesure JavaScript, approchée, ne rend jamais un constat élevé à elle seule.
-- Phases suivantes : 3 Scalable (C01 à C08, C10), 4 agents et charge (S12, C09, revue IA), 5 dette et liens avec Buruzagi et Zaindari.
+- Phase 3 (Scalable) livrée : C01 à C08 et C10 (`regles/base.py`, `serveur.py`, `agents.py`, `cout_ia.py`). Les index manquants sont prouvés par le plan SQLite (`sql.py` : schéma recréé en mémoire, `EXPLAIN QUERY PLAN`, index hypothétique). Le coût par requête est estimé par `couts.py` avec les prix datés de `tarifs.json` (à mettre à jour à chaque changement de prix).
+- Phases suivantes : 4 agents et charge (S12, C09, revue IA), 5 dette et liens avec Buruzagi et Zaindari.
 - Ne pas commencer une phase avant que la précédente ait passé sa porte et que je l'aie validée.
 
 ## Règles de construction

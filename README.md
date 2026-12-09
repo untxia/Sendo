@@ -36,10 +36,13 @@ sendo regles --toutes                        # les 34 vérifications et leur pha
 Exemple de rapport court :
 
 ```text
-Sendo · Solide 80/100 · Modifiable 87/100 · Scalable : phase 3 · 6 problèmes (2 élevées, 3 moyennes, 1 faible) · 35 fichiers · 0 token · 3.6 s
+Sendo · Solide 80/100 · Modifiable 87/100 · Scalable 88/100 · 9 problèmes (2 élevées, 6 moyennes, 1 faible) · 35 fichiers · 0 token · 3.7 s
 Outils : node --test (30 tests, 0 en échec, 3.1 s) · node --check (0.2 s) · couverture 87 % · couverture intégrée à Node
+Coût par requête (estimation, tarifs du 3 novembre 2026) :
+  src/extraction.mjs:107 · qwen3:8b (Ollama) · entrée ~231 jetons fixes + contenu variable (plafond num_ctx 16 384) · sortie ≤ 2 048 · 0 $ (modèle local)
 ELEVEE S10 package.json:1 aucune intégration continue : les tests ne tournent que si quelqu'un pense à les lancer → ajouter un workflow .github/workflows/tests.yml qui lance les tests
-MOYENNE M09 src/extraction.mjs:107 le modèle est appelé directement depuis 2 fichiers : src/extraction.mjs:107 ; src/proposition.mjs:52 → un seul point d'appel (ia/client), le modèle choisi dans la configuration [à vérifier]
+MOYENNE C02 src/cli.mjs:120 3 index manquants (plan SQLite : la table est lue en entier) : sources.traitee_le → CREATE INDEX idx_sources_traitee_le ON sources (traitee_le); (src/cli.mjs:120) ; … → migration qui crée l'index proposé
+MOYENNE C10 src/proposition.mjs:82 1 prompt qui grossit avec les données : « catalogue » (lu sans limite) part dans le prompt (src/proposition.mjs:82) → limiter le contexte envoyé (recherche ciblée, LIMIT, résumé) [à vérifier]
 …
 ! S05 partielle : aucun ESLint configuré, seule la syntaxe JavaScript est vérifiée ; pour la mesure complète : npm i -D eslint @eslint/js, puis un eslint.config.js
 ```
@@ -57,6 +60,15 @@ Sendo lance les outils déjà installés dans le projet et traduit leurs résult
 
 Les vérifications « Modifiable » (longueur, complexité, doublons, code mort, imports circulaires, valeurs en dur, prompts, appels IA, couches, documentation, noms) sont mesurées par Sendo lui-même, sans outil à installer. La complexité Python donne les mêmes chiffres que ruff C901 ; en JavaScript la mesure est approchée et marquée « à vérifier ».
 
+## Scalable : index et coût par requête
+
+Les vérifications « Scalable » (C01 à C08, C10) lisent le code sans le lancer ni toucher à la base.
+
+- **Index manquants (C02)** : Sendo lit le schéma (fichiers `.sql`, `CREATE TABLE` dans le code, syntaxe Postgres comprise), le recrée dans une base SQLite en mémoire, puis demande à SQLite le plan de chaque requête trouvée (SQL brut ou chaîne Supabase `.from().eq()`). Un index n'est proposé que si le plan prouve qu'il évite de lire toute la table. Le correctif donne le `CREATE INDEX` à mettre dans une migration.
+- **Lectures en boucle (C01), listes sans limite (C03), état global du serveur (C04), fichiers lourds servis (C08)**.
+- **Agents (C05 à C07)** : tâche longue dans la requête HTTP, historique envoyé en entier, appels au modèle en série.
+- **Coût par requête (C10)** : pour chaque appel au modèle, Sendo estime les jetons fixes du prompt (4 caractères par jeton), le plafond de sortie et le prix d'après `sendo/tarifs.json` (dollars par million de jetons, datés). Ollama compte pour 0 $. Un prompt qui grossit avec la base (résultat sans LIMIT envoyé au modèle) est signalé. Les tarifs se remplacent dans `.sendo.json` : `"tarifs": {"mon-modele": [entree, sortie]}`.
+
 ## Réglages : `.sendo.json`
 
 ```json
@@ -65,10 +77,12 @@ Les vérifications « Modifiable » (longueur, complexité, doublons, code mort,
   "seuils": {
     "couverture": 60, "any_max": 10, "annotations_min": 80,
     "fonction_max_lignes": 50, "fichier_max_lignes": 400,
-    "complexite_max": 10, "complexite_elevee": 20, "duplication_max": 5
+    "complexite_max": 10, "complexite_elevee": 20, "duplication_max": 5,
+    "fichier_lourd_ko": 500
   },
   "parties_critiques": ["src/paiement/**", "src/auth/**"],
   "delai_outil": 300,
+  "tarifs": { "claude-haiku-5-5": [0.1, 0.5] },
   "exclure": ["generated/"],
   "ignorer": [{ "regle": "S04", "fichier": "src/ancien.py", "raison": "réécriture prévue", "expire": "2027-03-01" }]
 }

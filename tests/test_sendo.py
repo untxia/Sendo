@@ -11,7 +11,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
-from sendo import cli, code, demo, doublons, imports, rapport
+from sendo import cli, code, couts, demo, doublons, imports, rapport, sql
 from sendo.adaptateurs import js, python
 from sendo.adaptateurs.base import ResultatTests
 from sendo.mesures import Options, compter_any, est_source, est_test, fonctions_publiques_python, lire_tsconfig
@@ -54,14 +54,15 @@ class TestCatalogue(unittest.TestCase):
         self.assertEqual(sum(1 for r in CATALOGUE if r.id[0] == "M"), 12)
         self.assertEqual(sum(1 for r in CATALOGUE if r.id[0] == "C"), 10)
 
-    def test_phases_1_et_2_actives(self):
-        attendues = [f"S{i:02d}" for i in range(1, 12)] + [f"M{i:02d}" for i in range(1, 13)]
+    def test_phases_1_a_3_actives(self):
+        attendues = [f"S{i:02d}" for i in range(1, 12)] + [f"M{i:02d}" for i in range(1, 13)] + [f"C{i:02d}" for i in (1, 2, 3, 4, 5, 6, 7, 8, 10)]
         self.assertEqual([r.id for r in SENDO.regles_actives()], attendues)
         for r in SENDO.regles_actives():
             self.assertTrue(r.exemple_vulnerable and r.exemple_sain, r.id)
             self.assertEqual(r.portee, "projet")
-            self.assertEqual(r.phase, 1 if r.id in {"S01", "S02", "S03", "S04", "S05"} else 2, r.id)
-        self.assertTrue(all(not r.active and r.phase >= 3 for r in CATALOGUE if r.id[0] == "C"))
+            self.assertEqual(r.phase, 1 if r.id in {"S01", "S02", "S03", "S04", "S05"} else (3 if r.id[0] == "C" else 2), r.id)
+        self.assertEqual([r.id for r in CATALOGUE if not r.active], ["S12", "C09"])
+        self.assertTrue(all(r.phase == 4 for r in CATALOGUE if not r.active))
 
     def test_profil(self):
         self.assertEqual((SENDO.fichier_reglages, SENDO.dossier, SENDO.objectif), (".sendo.json", ".sendo", 80))
@@ -229,7 +230,7 @@ class TestCommandes(Base):
         self.ecrire(PAR_ID["S02"].exemple_vulnerable)
         code, sortie, _ = self.lancer("verifie", str(self.dossier), "--echec-sur", "critique")
         self.assertEqual(code, 1)
-        self.assertTrue(sortie.startswith("Sendo · Solide 75/100 · Modifiable 100/100 · Scalable : phase 3"), sortie)
+        self.assertTrue(sortie.startswith("Sendo · Solide 75/100 · Modifiable 100/100 · Scalable 100/100"), sortie)
         self.assertIn("CRITIQUE S02", sortie)
         self.assertEqual((self.dossier / ".sendo" / ".gitignore").read_text(encoding="utf-8").splitlines()[-1], "*")
         historique = (self.dossier / ".sendo" / "historique.jsonl").read_text(encoding="utf-8").splitlines()
@@ -241,7 +242,7 @@ class TestCommandes(Base):
         self.assertEqual(code, 0)
         donnees = json.loads(sortie)
         self.assertEqual((donnees["outil"], donnees["score"], donnees["objectif"]), ("sendo", 100, 80))
-        self.assertEqual(donnees["notes"], {"solide": 100, "modifiable": 100, "scalable": None})
+        self.assertEqual(donnees["notes"], {"solide": 100, "modifiable": 100, "scalable": 100})
         self.assertEqual(donnees["couverture"], 100.0)
         self.assertFalse((self.dossier / ".sendo").exists())
 
@@ -267,7 +268,7 @@ class TestCommandes(Base):
     def test_regles_et_commande_prevue(self):
         code, sortie, _ = self.lancer("regles", "--toutes")
         self.assertEqual(code, 0)
-        self.assertIn("23 vérifications actives sur 34", sortie)
+        self.assertIn("32 vérifications actives sur 34", sortie)
         code, _, erreurs = self.lancer("charge", "--url", "http://localhost:3000")
         self.assertEqual(code, 2)
         self.assertIn("phase 4", erreurs)
@@ -339,6 +340,105 @@ class TestAnalyseDuCode(Base):
         self.ecrire(PAR_ID["M01"].exemple_vulnerable)
         self.ecrire({".sendo.json": json.dumps({"parties_critiques": ["calcul.py"], "seuils": {"fonction_max_lignes": 80}})})
         self.assertNotIn("M01", self.ids(verifier(self.dossier)))
+
+
+class TestScalable(Base):
+    """Phase 3 : index manquants prouvés par le plan SQLite, coût par requête, et cas sans fausse alerte."""
+
+    SQLITE = {"depot.py": '"""Dépôt."""\n\nimport sqlite3\n\nSCHEMA = """CREATE TABLE IF NOT EXISTS clients (id INTEGER PRIMARY KEY, nom TEXT);\n'
+              'CREATE TABLE IF NOT EXISTS commandes (id INTEGER PRIMARY KEY, client_id INTEGER REFERENCES clients(id),\n'
+              '  statut TEXT CHECK (statut IN (\'ouverte\', \'close\')), reference TEXT);"""\n\n\n'
+              'def commandes(base: sqlite3.Connection, client: int, statut: str) -> list[tuple[str]]:\n'
+              '    """Commandes d\'un client."""\n'
+              '    return base.execute("SELECT reference FROM commandes WHERE client_id = ? AND statut = ? LIMIT 50", (client, statut)).fetchall()\n'}
+
+    def test_index_manquant_prouve_par_le_plan(self):
+        v = verifier(self.ecrire(_ex.projet(self.SQLITE)))
+        c02 = [c for c in v.resultat.ouverts if c.regle == "C02"]
+        self.assertEqual(len(c02), 1)
+        self.assertIn("CREATE INDEX idx_commandes_client_id ON commandes (client_id);", c02[0].message)
+        self.assertEqual(c02[0].confiance.value, "sûre")  # SQLite embarqué : le plan est celui de la vraie base
+        self.assertNotIn("statut", c02[0].message)  # liste fermée de valeurs : un index y sert peu
+
+    def test_index_present_ou_requete_sans_filtre(self):
+        tables = sql.lire_schema(["CREATE TABLE t (id INT PRIMARY KEY, a INT, b INT, UNIQUE(a, b)); CREATE INDEX t_b ON t (b);"])
+        requetes = [sql.Requete("x.py", 1, sql.normaliser(q)) for q in ("SELECT * FROM t WHERE a = ?", "SELECT * FROM t WHERE b = $1", "SELECT * FROM t")]
+        self.assertEqual(sql.index_manquants(requetes, tables), [])
+
+    def test_schema_postgres_et_chaine_supabase(self):
+        tables = sql.lire_schema([
+            "create table public.profils (id uuid primary key default gen_random_uuid(), equipe_id uuid references public.equipes(id),"
+            " email text not null unique, cree_le timestamptz default now());\n"
+            "alter table public.profils add column if not exists ville text;\n"
+            "create index concurrently if not exists profils_ville on public.profils using btree (ville);"])
+        t = tables["profils"]
+        self.assertEqual(t.colonnes, ["id", "equipe_id", "email", "cree_le", "ville"])
+        self.assertEqual(t.indexees(), {"id", "email", "ville"})
+        f = self.fichier("app.ts", "const { data } = await supabase.from('profils').select('*').eq('equipe_id', equipe);\n")
+        requetes = sql.requetes(f)
+        self.assertEqual(requetes[0].texte, "SELECT * FROM profils WHERE equipe_id = 1")
+        self.assertEqual([(i.table, i.colonne) for i in sql.index_manquants(requetes, tables)], [("profils", "equipe_id")])
+
+    def test_requete_en_boucle_sqlite_est_moyenne(self):
+        code_js = ("import { DatabaseSync } from 'node:sqlite';\nconst db = new DatabaseSync(':memory:');\n"
+                   "const lire = db.prepare('SELECT nom FROM clients WHERE id = ?');\n"
+                   "export const noms = (ids) => ids.map((id) => lire.get(id).nom);\n")
+        v = verifier(self.ecrire(_ex.projet({"noms.mjs": code_js})))
+        c01 = [c for c in v.resultat.ouverts if c.regle == "C01"]
+        self.assertEqual(len(c01), 1)
+        self.assertEqual(c01[0].gravite.libelle, "moyenne")
+        self.assertIn("lire.get()", c01[0].message)
+
+    def test_etat_en_memoire_hors_serveur_ou_cache(self):
+        hors_serveur = '"""Outil en ligne de commande."""\n\nvus: dict[str, int] = {}\n\n\ndef compter(mot: str) -> None:\n    """Compte."""\n    vus[mot] = vus.get(mot, 0) + 1\n'
+        v = verifier(self.ecrire(_ex.projet({"outil.py": hors_serveur})))
+        self.assertNotIn("C04", self.ids(v))
+        cache_js = "import express from 'express';\nconst app = express();\nconst cacheRendus = new Map();\napp.get('/p', (req, res) => {\n  cacheRendus.set(req.path, 1);\n  res.end();\n});\n"
+        v = verifier(self.ecrire(_ex.projet({"serveur.mjs": cache_js}), self.dossier / "js"))
+        c04 = [c for c in v.resultat.ouverts if c.regle == "C04"]
+        self.assertEqual([c.gravite.libelle for c in c04], ["moyenne"])
+
+    def test_cout_par_requete(self):
+        fichiers = _ex.projet({"agent.py": '"""Agent."""\n\nimport anthropic\n\nclient = anthropic.Anthropic()\nCONSIGNE = "' + "x" * 400 + '"\n\n\n'
+                               'def repondre(question: str) -> str:\n    """Réponse."""\n'
+                               '    rep = client.messages.create(model="claude-sonnet-5-5", max_tokens=1000, system=CONSIGNE,\n'
+                               '                                 messages=[{"role": "user", "content": question}])\n'
+                               '    return rep.content[0].text\n\n\nif __name__ == "__main__":\n    print(repondre("?"))\n'})
+        v = verifier(self.ecrire(fichiers))
+        self.assertEqual(len(v.couts), 1)
+        c = v.couts[0]
+        self.assertEqual((c.modele, c.fournisseur, c.entree_fixe, c.sortie_max, c.variable), ("claude-sonnet-5-5", "Anthropic", 100, 1000, True))
+        self.assertAlmostEqual(c.cout_max, (100 * 2 + 1000 * 10) / 1_000_000)
+        self.assertIn("Coût par requête", rapport.court(v))
+        self.assertIn("≈ 0,0102 $ par requête hors contenu variable", rapport.court(v))
+        self.assertEqual(rapport.en_json(v)["couts"][0]["cout_max_dollars"], 0.0102)
+        self.assertIn("## Coût par requête", rapport.markdown(v))
+        # Tarif négocié ou autre modèle : .sendo.json
+        fichiers[".sendo.json"] = '{"parties_critiques": ["calcul.py"], "tarifs": {"claude-sonnet-5-5": [1, 5]}}\n'
+        v = verifier(self.ecrire(fichiers))
+        self.assertAlmostEqual(v.couts[0].cout_max, (100 * 1 + 1000 * 5) / 1_000_000)
+
+    def test_ollama_local_gratuit_et_jamais_c07(self):
+        js_ = ("const CONFIG = { modele: process.env.MODELE || 'qwen3:8b' };\n"
+               "async function demander(texte) {\n  const r = await fetch('http://127.0.0.1:11434/api/chat', { method: 'POST', signal: AbortSignal.timeout(60000),\n"
+               "    body: JSON.stringify({ model: CONFIG.modele, options: { num_ctx: 8192, num_predict: 512 },\n"
+               "      messages: [{ role: 'user', content: texte }] }) });\n  return r.json();\n}\n"
+               "export async function tout(textes) {\n  const sorties = [];\n  for (const t of textes) sorties.push(await demander(t));\n  return sorties;\n}\n")
+        v = verifier(self.ecrire(_ex.projet({"ia.mjs": js_})))
+        self.assertNotIn("C07", self.ids(v))
+        c = v.couts[0]
+        self.assertEqual((c.modele, c.local, c.plafond_entree, c.sortie_max, c.cout_max), ("qwen3:8b", True, 8192, 512, 0.0))
+        self.assertIn("0 $ (modèle local)", c.en_mots())
+
+    def test_tarifs_a_jour(self):
+        self.assertEqual(couts.tarif("claude-opus-5-5"), (4.0, 20.0))
+        self.assertEqual(couts.tarif("claude-haiku-4-5-20251001"), (1.0, 5.0))
+        self.assertIsNone(couts.tarif("gpt-inconnu"))
+
+    def fichier(self, chemin: str, texte: str):
+        from ikerle.modeles import Fichier
+
+        return Fichier(racine=self.dossier, chemin=chemin, texte=texte)
 
 
 class TestDepot(unittest.TestCase):

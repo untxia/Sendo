@@ -6,7 +6,7 @@ import ast
 import re
 from typing import Iterable, Optional
 
-from ikerle.analyse import APPEL_LLM, texte_entre_parentheses, utilise_llm
+from ikerle.analyse import APPEL_LLM, est_route, texte_entre_parentheses, utilise_llm
 from ikerle.modeles import Confiance, Constat, Fichier, Gravite, Projet, Regle
 
 from .. import code
@@ -86,3 +86,12 @@ def appel_modele(f: Fichier) -> Optional[int]:
 # Appel HTTP direct à l'API d'un modèle (Ollama, Anthropic, OpenAI, Gemini).
 POINT_LLM = re.compile(r"/api/(chat|generate)\b|/v1/(messages|chat/completions|responses|completions)\b|:generateContent\b")
 CLIENT_HTTP_PY = re.compile(r"(^|\.)(post|request|urlopen|Request|stream)$")
+
+
+SERVEUR = re.compile(r"\bcreateServer\s*\(|\bexpress\s*\(\s*\)|new\s+Hono\s*\(|\b[Ff]astify\s*\(|\bFastAPI\s*\(|\bFlask\s*\(|"
+                     r"\b(Bun|Deno)\.serve\s*\(|\bweb\.Application\s*\(|\bStarlette\s*\(")
+
+
+def est_serveur(f: Fichier) -> bool:
+    """Fichier qui répond à des requêtes HTTP : route d'un framework ou serveur créé à la main."""
+    return f.est_code and (est_route(f) or bool(SERVEUR.search(f.texte)))
