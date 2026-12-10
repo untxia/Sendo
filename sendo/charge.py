@@ -237,7 +237,8 @@ def avec_k6(k6: str, url: str, chemins: list[str], utilisateurs: int, duree: flo
                           .replace("__DUREE__", f"{duree:g}").replace("__BASE__", json.dumps(url.rstrip("/")))
                           .replace("__ENTETES__", "__ENV.SENDO_ENTETES").replace("__DEBIT__", json.dumps(debit or 0)), encoding="utf-8")
         # Les en-têtes (une clé, souvent) passent par l'environnement de k6, jamais par le script écrit sur disque.
-        subprocess.run([k6, "run", "--quiet", "--no-color", "--summary-export", str(resume), str(script)], capture_output=True, text=True,
+        subprocess.run([k6, "run", "--quiet", "--no-color", "--summary-export", str(resume), str(script)], capture_output=True,
+                       encoding="utf-8", errors="replace",
                        timeout=duree + 120, env={**os.environ, "SENDO_ENTETES": json.dumps(en_tetes or {})})
         metriques = json.loads(resume.read_text(encoding="utf-8"))["metrics"]
     d = metriques.get("servies") or metriques.get("http_req_duration", {})  # temps des requêtes servies (hors 429)
