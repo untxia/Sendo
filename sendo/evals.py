@@ -195,8 +195,10 @@ def interroger(racine: Path, conf: dict, q: Question, reglages: dict) -> Reponse
     if not args:
         return Reponse(erreur="aucun moyen d'interroger l'agent : ajouter « agents » dans .sendo.json (commande ou url)")
     try:
-        p = subprocess.run(args, cwd=racine, input=entree, capture_output=True, text=True, encoding="utf-8",
-                           timeout=delai, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+        # Questions et réponses en UTF-8 des deux côtés : sous Windows, un agent Python lit et écrit sinon en cp1252
+        # (accents cassés, réponses jugées fausses, erreur de lecture dans le fil de subprocess).
+        p = subprocess.run(args, cwd=racine, input=entree, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=delai, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "PYTHONIOENCODING": "utf-8"})
     except (OSError, subprocess.TimeoutExpired) as e:
         return Reponse(erreur=f"l'agent n'a pas répondu ({type(e).__name__})")
     ms = (time.perf_counter() - debut) * 1000
