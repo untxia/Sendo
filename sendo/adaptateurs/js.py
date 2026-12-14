@@ -61,58 +61,67 @@ def node_disponible() -> Optional[str]:
 
 
 def lanceur_js(racine: Path, package: dict, utilise_node_test: bool) -> Optional[str]:
-    """« vitest », « jest » ou « node --test » d'après package.json et les fichiers de test."""
+    """« vitest », « jest », « tsx --test » ou « node --test » d'après package.json et les fichiers de test."""
     deps, script = dependances(package), script_test(package)
     if "vitest" in deps or "vitest" in script:
         return "vitest"
     if "jest" in deps or re.search(r"\bjest\b", script):
         return "jest"
+    # TypeScript lancé par tsx (imports « .js » vers des fichiers « .ts ») : node --test seul ne sait pas les résoudre.
+    if re.search(r"\btsx\b.*--test\b", script):
+        return "tsx --test"
     if re.search(r"\bnode\b.*--test\b", script) or utilise_node_test:
         return "node --test"
     return None
 
 
 def lancer_tests(racine: Path, package: dict, lanceur: str, journal: Journal, delai: float) -> ResultatTests:
-    if lanceur == "node --test":
-        return _node_test(racine, package, journal, delai)
+    if lanceur in ("node --test", "tsx --test"):
+        return _node_test(racine, package, journal, delai, lanceur)
     return _vitest_ou_jest(racine, lanceur, journal, delai)
 
 
-def _commande_node_test(package: dict) -> list[str]:
-    """Reprend le script « test » du projet s'il est une simple commande node --test, sinon « node --test »."""
+def _commande_node_test(package: dict, programme: str = "node") -> list[str]:
+    """Reprend le script « test » du projet s'il est une simple commande « node --test » (ou « tsx --test »),
+    sinon la commande nue."""
     script = script_test(package)
     try:
         morceaux = shlex.split(script) if script else []
     except ValueError:
         morceaux = []
-    if morceaux and morceaux[0] == "node" and "--test" in morceaux and not any(m in {"&&", "||", ";", "|"} for m in morceaux):
+    if morceaux and morceaux[0] == programme and "--test" in morceaux and not any(m in {"&&", "||", ";", "|"} for m in morceaux):
         return morceaux
-    return ["node", "--test"]
+    return [programme, "--test"]
 
 
-def _node_test(racine: Path, package: dict, journal: Journal, delai: float) -> ResultatTests:
-    node = node_disponible()
-    resultat = ResultatTests(lanceur="node --test")
-    if node is None:
+def _node_test(racine: Path, package: dict, journal: Journal, delai: float, lanceur: str = "node --test") -> ResultatTests:
+    resultat = ResultatTests(lanceur=lanceur)
+    programme = lanceur.split()[0]
+    if node_disponible() is None:
         resultat.erreur = "Node.js est introuvable"
         return resultat
-    base = _commande_node_test(package)
+    # tsx transmet à node les options de test et de couverture ; il est pris dans le projet, jamais via npx.
+    executable = node_disponible() if programme == "node" else binaire_node(racine, programme)
+    if executable is None:
+        resultat.erreur = f"{programme} est déclaré dans le script de test mais pas installé dans node_modules (lance « npm install »)"
+        return resultat
+    base = _commande_node_test(package, programme)
     with tempfile.TemporaryDirectory(prefix="sendo-node-") as tmp:
         lcov = Path(tmp) / "lcov.info"
         # node [options] --test [fichiers] : les reporters se placent avant les fichiers.
         reste = [m for m in base[1:] if m != "--test"]
         options = [m for m in reste if m.startswith("-")]
         fichiers = [m for m in reste if not m.startswith("-")]
-        commande = [node, *options, "--test", "--experimental-test-coverage",
+        commande = [executable, *options, "--test", "--experimental-test-coverage",
                     "--test-reporter=tap", "--test-reporter-destination=stdout",
                     "--test-reporter=lcov", f"--test-reporter-destination={lcov}", *fichiers]
-        ex = lancer("node --test", commande, racine, journal, delai)
+        ex = lancer(lanceur, commande, racine, journal, delai)
         if ex.delai_depasse:
             resultat.erreur = f"les tests ont dépassé le délai de {delai:.0f} s"
             return resultat
         _lire_tap(racine, ex.sortie, resultat)
         if resultat.total == 0 and ex.code not in (0, None):
-            resultat.erreur = "node --test n'a pas pu lancer les tests : " + derniere_ligne(ex.erreurs or ex.sortie)
+            resultat.erreur = f"{lanceur} n'a pas pu lancer les tests : " + derniere_ligne(ex.erreurs or ex.sortie)
         if lcov.is_file():
             resultat.couverture = lire_lcov(racine, lcov.read_text(encoding="utf-8", errors="replace"))
             resultat.source_couverture = "couverture intégrée à Node"
