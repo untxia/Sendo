@@ -239,7 +239,7 @@ def _suite_js(projet: Projet, m: Mesures, options: Options, tests_js: list[str],
             m.journal.absent("S02", f"tests JavaScript{ou}", f"aucun lanceur de tests reconnu{ou} (Vitest, Jest ou node --test)",
                              "npm i -D vitest")
         return
-    if lanceur == "node --test" and js.node_disponible() is None:
+    if lanceur in ("node --test", "tsx --test") and js.node_disponible() is None:
         m.journal.absent("S02", "Node.js", "Node.js est introuvable sur ce poste", "installer Node.js 22 ou plus")
         return
     deja = len(m.journal.executions)
