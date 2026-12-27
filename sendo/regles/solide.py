@@ -206,10 +206,12 @@ def detecter_s04(projet: Projet) -> Iterable[Constat]:
     seuils = OPTIONS.get().seuils
     seulement = getattr(projet, "seulement", None) if OPTIONS.get().changed else None
 
-    if m.tsconfig and (seulement is None or "tsconfig.json" in seulement):
-        strict, ligne = _tsconfig_strict(projet)
+    for tsconfig in m.tsconfigs:
+        if seulement is not None and tsconfig not in seulement:
+            continue
+        strict, ligne = _tsconfig_strict(projet, tsconfig)
         if strict is False:
-            yield _sure(S04, "tsconfig.json", ligne, "TypeScript sans mode strict (« strict »: true absent de compilerOptions)")
+            yield _sure(S04, tsconfig, ligne, "TypeScript sans mode strict (« strict »: true absent de compilerOptions)")
 
     occurrences: list[tuple[str, int]] = []
     for f in projet.fichiers:
