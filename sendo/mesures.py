@@ -15,6 +15,7 @@ from typing import Optional
 
 from ikerle.modeles import Projet
 
+from . import sous_dossiers
 from .adaptateurs import js, python
 from .adaptateurs.base import DELAI_PAR_DEFAUT, Journal, Probleme, ResultatTests
 
@@ -126,8 +127,9 @@ class Mesures:
     dossiers_tests_vides: list[str] = field(default_factory=list)
     python: bool = False
     js: bool = False
-    tsconfig: bool = False
-    package: dict = field(default_factory=dict)
+    tsconfigs: list[str] = field(default_factory=list)  # chemins des tsconfig.json vérifiés
+    package: dict = field(default_factory=dict)  # package.json de la racine
+    dossiers_js: list[str] = field(default_factory=lambda: [""])  # dossiers d'un package.json, "" pour la racine
     suites: list[ResultatTests] = field(default_factory=list)
     lint: dict[str, list[Probleme]] = field(default_factory=dict)  # outil -> problèmes
     types: dict[str, list[Probleme]] = field(default_factory=dict)
@@ -150,6 +152,10 @@ def _dossiers_tests_vides(racine: Path, chemins: list[str]) -> list[str]:
         if dossier.is_dir() and not any(c.startswith(nom + "/") and est_test(c) and c.endswith((".py", *EXTENSIONS_JS)) for c in chemins):
             vides.append(nom)
     return vides
+
+
+def _hors_tests(chemins: list[str]) -> list[str]:
+    return [c for c in chemins if not est_test(c)]
 
 
 def _utilise_node_test(projet: Projet, tests: list[str]) -> bool:
@@ -178,7 +184,8 @@ def mesurer(projet: Projet, options: Optional[Options] = None) -> Mesures:
     m.python = any(c.endswith(".py") for c in code)
     m.package = js.lire_package(racine) if (racine / "package.json").is_file() else {}
     m.js = bool(m.package) or any(c.endswith(EXTENSIONS_JS) for c in code)
-    m.tsconfig = (racine / "tsconfig.json").is_file()
+    m.dossiers_js = sous_dossiers.dossiers_js(racine, _hors_tests(chemins), m.package)
+    m.tsconfigs = sous_dossiers.tsconfigs(racine, m.dossiers_js)
     seulement: Optional[set[str]] = getattr(projet, "seulement", None) if options.changed else None
 
     # Tests et couverture (S02, S03) : pas au commit (--changed), seulement au push et avant une mise en ligne.
@@ -202,27 +209,45 @@ def _mesurer_tests(projet: Projet, m: Mesures, options: Options) -> None:
     tests_py = [t for t in m.tests if t.endswith(".py")]
     tests_js = [t for t in m.tests if t.endswith(EXTENSIONS_JS)]
     if tests_py:
-        m.suites.append(python.lancer_tests(m.racine, m.journal, options.delai, options.force_lanceur_python, options.force_couverture))
-    if m.js and (tests_js or js.script_test(m.package)):
-        _suite_js(projet, m, options, tests_js)
+        for dossier in sous_dossiers.dossiers_tests_python(_hors_tests(projet.tous_les_chemins), tests_py):
+            deja = len(m.journal.executions)
+            suite = python.lancer_tests(m.racine / dossier, m.journal, options.delai, options.force_lanceur_python, options.force_couverture)
+            m.suites.append(sous_dossiers.situer(m.journal, suite, dossier, deja))
+    if m.js:
+        _suites_js(projet, m, options, tests_js)
     m.tests_lances = bool(m.suites)
     _couverture(projet, m, options)
 
 
-def _suite_js(projet: Projet, m: Mesures, options: Options, tests_js: list[str]) -> None:
-    lanceur = js.lanceur_js(m.racine, m.package, _utilise_node_test(projet, tests_js))
+def _suites_js(projet: Projet, m: Mesures, options: Options, tests_js: list[str]) -> None:
+    """Une suite par dossier de package.json ; chaque test appartient au dossier le plus proche."""
+    par_dossier: dict[str, list[str]] = {d: [] for d in m.dossiers_js}
+    for test in tests_js:
+        parents = [d for d in m.dossiers_js if sous_dossiers.dans(d, [test])]
+        par_dossier.setdefault(max(parents, key=len) if parents else "", []).append(test)
+    for dossier, tests in par_dossier.items():
+        package = js.lire_package(m.racine / dossier)
+        if tests or js.script_test(package):
+            _suite_js(projet, m, options, tests, dossier, package)
+
+
+def _suite_js(projet: Projet, m: Mesures, options: Options, tests_js: list[str], dossier: str, package: dict) -> None:
+    racine, ou = m.racine / dossier, f" dans {dossier}/" if dossier else ""
+    lanceur = js.lanceur_js(racine, package, _utilise_node_test(projet, tests_js))
     if lanceur is None:
         if tests_js:
-            m.journal.absent("S02", "tests JavaScript", "aucun lanceur de tests reconnu (Vitest, Jest ou node --test)", "npm i -D vitest")
+            m.journal.absent("S02", f"tests JavaScript{ou}", f"aucun lanceur de tests reconnu{ou} (Vitest, Jest ou node --test)",
+                             "npm i -D vitest")
         return
-    if lanceur == "node --test" and js.node_disponible() is None:
+    if lanceur in ("node --test", "tsx --test") and js.node_disponible() is None:
         m.journal.absent("S02", "Node.js", "Node.js est introuvable sur ce poste", "installer Node.js 22 ou plus")
         return
-    suite = js.lancer_tests(m.racine, m.package, lanceur, m.journal, options.delai)
+    deja = len(m.journal.executions)
+    suite = js.lancer_tests(racine, package, lanceur, m.journal, options.delai)
     if "pas installé" in suite.erreur:
-        m.journal.absent("S02", lanceur, suite.erreur)
+        m.journal.absent("S02", lanceur + ou, suite.erreur + ou)
     else:
-        m.suites.append(suite)
+        m.suites.append(sous_dossiers.situer(m.journal, suite, dossier, deja))
 
 
 def _mesurer_lint(projet: Projet, m: Mesures, options: Options, py_cibles: list[str], js_cibles: list[str], partiel: bool) -> None:
@@ -241,31 +266,46 @@ def _mesurer_lint(projet: Projet, m: Mesures, options: Options, py_cibles: list[
         else:
             m.lint["ruff"] = resultat
     if js_cibles:
-        if js.eslint_configure(racine, m.package):
-            resultat = js.lancer_eslint(racine, m.journal, delai, js_cibles if partiel else None)
-            if resultat is None:
-                m.journal.absent("S05", "ESLint", "ESLint est configuré mais pas installé", "npm install")
-            else:
-                m.lint["ESLint"] = resultat
+        _mesurer_lint_js(m, delai, js_cibles, partiel)
+
+
+def _mesurer_lint_js(m: Mesures, delai: float, js_cibles: list[str], partiel: bool) -> None:
+    """ESLint dans chaque dossier qui le configure, node --check pour le reste."""
+    reste = list(js_cibles)
+    for dossier in m.dossiers_js:
+        racine, cibles = m.racine / dossier, sous_dossiers.dans(dossier, js_cibles)
+        if not cibles or not js.eslint_configure(racine, js.lire_package(racine)):
+            continue
+        reste = [c for c in reste if c not in cibles]
+        ou = f" dans {dossier}/" if dossier else ""
+        locales = [c.removeprefix(dossier + "/") if dossier else c for c in cibles]
+        resultat = js.lancer_eslint(racine, m.journal, delai, locales if partiel else None)
+        if resultat is None:
+            m.journal.absent("S05", "ESLint" + ou, f"ESLint est configuré mais pas installé{ou}", "npm install")
         else:
-            purs = [c for c in js_cibles if c.endswith(EXTENSIONS_JS_PUR)]
-            resultat = js.verifier_syntaxe(racine, purs, m.journal, delai)
-            if resultat is not None:
-                m.lint["node --check"] = resultat
-            m.journal.absent("S05", "ESLint", "aucun ESLint configuré, seule la syntaxe JavaScript est vérifiée",
-                             "npm i -D eslint @eslint/js, puis un eslint.config.js", partielle=True)
+            m.lint.setdefault("ESLint", []).extend(sous_dossiers.situer_problemes(dossier, resultat))
+    if not reste:
+        return
+    purs = [c for c in reste if c.endswith(EXTENSIONS_JS_PUR)]
+    resultat = js.verifier_syntaxe(m.racine, purs, m.journal, delai)
+    if resultat is not None:
+        m.lint["node --check"] = resultat
+    m.journal.absent("S05", "ESLint", "aucun ESLint configuré, seule la syntaxe JavaScript est vérifiée",
+                     "npm i -D eslint @eslint/js, puis un eslint.config.js", partielle=True)
 
 
 def _mesurer_types(m: Mesures, options: Options, py_cibles: list[str], partiel: bool) -> None:
     """Typage (S04) : tsc et mypy seulement si le projet les configure."""
     racine, delai = m.racine, options.delai
-    if m.tsconfig:
-        resultat = js.lancer_tsc(racine, m.journal, delai)
+    for tsconfig in m.tsconfigs:
+        dossier = tsconfig.rpartition("/")[0]
+        resultat = js.lancer_tsc(racine / dossier, m.journal, delai)
         if resultat is None:
-            m.journal.absent("S04", "tsc", "tsconfig.json présent mais TypeScript n'est pas installé dans le projet", "npm i -D typescript")
+            m.journal.absent("S04", f"tsc {dossier}".strip(), f"{tsconfig} présent mais TypeScript n'est pas installé dans le projet",
+                             "npm i -D typescript")
         else:
-            m.types["tsc"] = resultat
-    elif any(c.endswith(EXTENSIONS_JS_PUR) for c in m.sources) and not _check_js(racine):
+            m.types.setdefault("tsc", []).extend(sous_dossiers.situer_problemes(dossier, resultat))
+    if not m.tsconfigs and any(c.endswith(EXTENSIONS_JS_PUR) for c in m.sources) and not _check_js(racine):
         m.journal.absent("S04", "typage JavaScript", "JavaScript sans TypeScript ni checkJs, les types ne sont pas vérifiés",
                          "un jsconfig.json avec « checkJs »: true, ou // @ts-check en tête des fichiers")
     if m.python and python.mypy_configure(racine):
@@ -286,7 +326,7 @@ def _couverture(projet: Projet, m: Mesures, options: Options) -> None:
         # Une suite qui n'a pas tourné ne mesure rien : S02 le signale déjà, S03 ne compte pas 0 %.
         if suite.couverture is not None and not suite.erreur:
             mesuree.update(suite.couverture)
-            piles.add("python" if suite.lanceur in {"pytest", "unittest"} else "js")
+            piles.add("python" if suite.lanceur.startswith(("pytest", "unittest")) else "js")
     if not piles:
         if any(s.total for s in m.suites):
             m.journal.absent("S03", "couverture", "aucun outil de couverture n'a répondu", "pip install coverage, ou Node 22 et plus")

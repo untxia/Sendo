@@ -191,6 +191,50 @@ class TestNodeTest(Base):
         self.assertEqual(round(rapport.taux_couverture(v)), 100)
 
 
+class TestTsx(Base):
+    """Projet TypeScript lancé par « tsx --test » (cas de Jakin) : jamais « node --test » à sa place."""
+
+    PROJET = {
+        "package.json": '{"name": "x", "type": "module", "scripts": {"test": "tsx --test test/*.test.ts"}}\n',
+        "src/calcul.ts": "export function doubler(x: number): number {\n  return x * 2;\n}\n",
+        # Import en « .js » d'un fichier « .ts » : seul tsx sait le résoudre, node --test échoue.
+        "test/calcul.test.ts": (
+            "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { doubler } from '../src/calcul.js';\n\n"
+            "test('doubler', () => {\n  assert.equal(doubler(2), 4);\n});\n"
+        ),
+    }
+
+    def test_lanceur_reconnu(self):
+        self.assertEqual(js.lanceur_js(self.dossier, json.loads(self.PROJET["package.json"]), True), "tsx --test")
+        self.assertEqual(js.lanceur_js(self.dossier, {"scripts": {"test": "node --test"}}, True), "node --test")
+
+    @unittest.skipUnless(NODE, "Node.js absent")
+    def test_tsx_absent_non_mesure_sans_fausse_alerte(self):
+        self.ecrire(self.PROJET)
+        v = verifier(self.dossier)
+        self.assertNotIn("S02", self.ids(v), rapport.court(v))
+        self.assertIn("tsx", " ".join(v.resultat.avertissements))
+
+    @unittest.skipUnless(NODE, "Node.js absent")
+    def test_binaire_tsx_du_projet_utilise(self):
+        temoin = Path(tempfile.mkdtemp(prefix="sendo-temoin-")) / "appele"
+        self.addCleanup(shutil.rmtree, temoin.parent, ignore_errors=True)
+        projet = {
+            "package.json": '{"name": "x", "type": "module", "scripts": {"test": "tsx --test tests/*.test.mjs"}}\n',
+            "src/calcul.mjs": TestNodeTest.PROJET["src/calcul.mjs"],
+            "tests/calcul.test.mjs": TestNodeTest.PROJET["tests/calcul.test.mjs"],
+            # Faux tsx : note son appel puis passe la main à node (mêmes options que le vrai).
+            "node_modules/.bin/tsx": f'#!/bin/sh\necho appele > "{temoin}"\nexec node "$@"\n',
+            "node_modules/.bin/tsx.cmd": f'@echo appele> "{temoin}"\r\n@node %*\r\n',
+        }
+        self.ecrire(projet)
+        (self.dossier / "node_modules/.bin/tsx").chmod(0o755)
+        v = verifier(self.dossier)
+        self.assertTrue(temoin.is_file(), "le binaire tsx du projet n'a pas été lancé")
+        s02 = next(c for c in v.resultat.ouverts if c.regle == "S02")
+        self.assertIn("1 test sur 2", s02.message)
+
+
 class TestReglagesEtIgnores(Base):
     def test_seuil_de_couverture_reglable(self):
         self.ecrire(PAR_ID["S03"].exemple_vulnerable)

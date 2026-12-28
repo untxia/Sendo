@@ -134,13 +134,24 @@ def binaire_node(racine: Path, nom: str) -> Optional[str]:
 
 
 def python_du_projet(racine: Path) -> str:
-    """L'interpréteur de l'environnement virtuel du projet s'il existe, sinon celui qui lance Sendo."""
-    for dossier in (".venv", "venv", "env"):
-        for relatif in (("Scripts", "python.exe"), ("bin", "python")):
-            chemin = racine / dossier / Path(*relatif)
-            if chemin.is_file():
-                return str(chemin)
+    """L'interpréteur de l'environnement virtuel du projet s'il existe, sinon celui qui lance Sendo.
+
+    Depuis un sous-dossier (« apps/api »), l'environnement est aussi cherché plus haut, jusqu'à la racine du dépôt.
+    """
+    for base in _jusqu_au_depot(racine):
+        for dossier in (".venv", "venv", "env"):
+            for relatif in (("Scripts", "python.exe"), ("bin", "python")):
+                chemin = base / dossier / Path(*relatif)
+                if chemin.is_file():
+                    return str(chemin)
     return sys.executable
+
+
+def _jusqu_au_depot(dossier: Path) -> list[Path]:
+    """Le dossier puis ses parents jusqu'à celui qui contient .git ; le dossier seul hors d'un dépôt."""
+    lignee = [dossier, *dossier.parents]
+    depot = next((i for i, d in enumerate(lignee) if (d / ".git").exists()), 0)
+    return lignee[:depot + 1]
 
 
 def module_python_disponible(python: str, module: str, racine: Path) -> bool:

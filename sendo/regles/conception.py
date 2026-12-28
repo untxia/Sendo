@@ -230,6 +230,22 @@ COMMANDE_NPM = re.compile(r"\b(?:npm|pnpm|yarn|bun)\s+run\s+([\w:.-]+)|\bnpm\s+(
 COMMANDE_FICHIER = re.compile(r"\b(?:node|python3?|py|deno\s+run|tsx|ts-node|bash|sh)\s+(?:-[\w-]+\s+)*((?:\./)?[\w./-]+\.(?:m?js|cjs|ts|py|sh))\b")
 
 
+def _scripts_npm(projet: Projet) -> dict:
+    """Scripts de tous les package.json : la documentation peut citer « cd server && npm test »."""
+    scripts: dict = {}
+    for chemin in projet.tous_les_chemins:
+        paquet = projet.fichier(chemin) if chemin.rsplit("/", 1)[-1] == "package.json" else None
+        if paquet is None:
+            continue
+        try:
+            trouves = json.loads(paquet.texte).get("scripts")
+        except (json.JSONDecodeError, AttributeError):
+            continue
+        if isinstance(trouves, dict):
+            scripts.update(trouves)
+    return scripts
+
+
 def _commandes_perimees(projet: Projet, doc: Fichier, scripts: dict) -> list[tuple[str, int, str]]:
     resultat = []
     for i, ligne in enumerate(doc.lignes, 1):
@@ -256,17 +272,11 @@ def detecter_m11(projet: Projet) -> Iterable[Constat]:
         elements.append((manifeste, 1, "README absent"))
     if claude is None:
         elements.append((manifeste, 1, "CLAUDE.md absent (consignes pour Claude Code)"))
-    paquet = projet.fichier("package.json")
-    scripts: dict = {}
-    if paquet is not None:
-        try:
-            scripts = json.loads(paquet.texte).get("scripts") or {}
-        except (json.JSONDecodeError, AttributeError):
-            scripts = {}
+    scripts = _scripts_npm(projet)
     for chemin in (readme, claude):
         doc = projet.fichier(chemin) if chemin else None
         if doc is not None:
-            elements += _commandes_perimees(projet, doc, scripts if isinstance(scripts, dict) else {})
+            elements += _commandes_perimees(projet, doc, scripts)
     yield from resumer(M11, elements, f"documentation à compléter ou à mettre à jour ({pluriel(len(elements), 'point')})",
                        confiance=Confiance.SURE)
 
